@@ -1,0 +1,1 @@
+{"cost_per_million":null,"knowledge":"off","live":false,"max_turns":22,"model":null,"repeats":1,"revision":"synthetic-v1","strategies":["reference","react","plan","verified"],"tasks":["dev-short-01","dev-short-02","dev-short-03","dev-short-04","dev-medium-01","dev-medium-02","dev-medium-03","dev-medium-04","dev-long-01","dev-long-02","dev-long-03","dev-long-04"]}

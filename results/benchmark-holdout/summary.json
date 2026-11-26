@@ -1,0 +1,2278 @@
+{
+  "configuration": {
+    "revision": "synthetic-v1",
+    "split": "holdout",
+    "mode": "offline_replay",
+    "knowledge": "off",
+    "provider": null,
+    "model": "offline-replay",
+    "repeats": 1,
+    "requested_tasks": 54,
+    "results": 378,
+    "cost_per_million": null
+  },
+  "summary": {
+    "reference": {
+      "all": {
+        "success": [
+          48,
+          48
+        ],
+        "correct_termination": [
+          6,
+          6
+        ],
+        "recovered": [
+          12,
+          12
+        ],
+        "fault_coverage": [
+          12,
+          12
+        ],
+        "scheduled_fault_pass": [
+          12,
+          12
+        ],
+        "silent_errors": [
+          0,
+          48
+        ],
+        "parameters_first": [
+          498,
+          518
+        ],
+        "parameters_after": [
+          490,
+          518
+        ],
+        "median_seconds": 0.2732,
+        "p95_seconds": 0.5779,
+        "model_requests": 0,
+        "usage": {},
+        "cost": null,
+        "cost_per_success": null
+      },
+      "tier": {
+        "short": {
+          "success": [
+            16,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            4,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            4,
+            4
+          ],
+          "silent_errors": [
+            0,
+            16
+          ],
+          "parameters_first": [
+            82,
+            86
+          ],
+          "parameters_after": [
+            80,
+            86
+          ],
+          "median_seconds": 0.1609,
+          "p95_seconds": 0.2565,
+          "model_requests": 0,
+          "usage": {},
+          "cost": null,
+          "cost_per_success": null
+        },
+        "medium": {
+          "success": [
+            16,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            4,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            4,
+            4
+          ],
+          "silent_errors": [
+            0,
+            16
+          ],
+          "parameters_first": [
+            146,
+            162
+          ],
+          "parameters_after": [
+            144,
+            162
+          ],
+          "median_seconds": 0.2732,
+          "p95_seconds": 0.3454,
+          "model_requests": 0,
+          "usage": {},
+          "cost": null,
+          "cost_per_success": null
+        },
+        "long": {
+          "success": [
+            16,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            4,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            4,
+            4
+          ],
+          "silent_errors": [
+            0,
+            16
+          ],
+          "parameters_first": [
+            270,
+            270
+          ],
+          "parameters_after": [
+            266,
+            270
+          ],
+          "median_seconds": 0.4607,
+          "p95_seconds": 0.6112,
+          "model_requests": 0,
+          "usage": {},
+          "cost": null,
+          "cost_per_success": null
+        }
+      },
+      "category": {
+        "normal": {
+          "success": [
+            36,
+            36
+          ],
+          "correct_termination": [
+            0,
+            0
+          ],
+          "recovered": [
+            0,
+            0
+          ],
+          "fault_coverage": [
+            0,
+            0
+          ],
+          "scheduled_fault_pass": [
+            0,
+            0
+          ],
+          "silent_errors": [
+            0,
+            36
+          ],
+          "parameters_first": [
+            348,
+            348
+          ],
+          "parameters_after": [
+            348,
+            348
+          ],
+          "median_seconds": 0.2732,
+          "p95_seconds": 0.5316,
+          "model_requests": 0,
+          "usage": {},
+          "cost": null,
+          "cost_per_success": null
+        },
+        "fault": {
+          "success": [
+            12,
+            12
+          ],
+          "correct_termination": [
+            0,
+            0
+          ],
+          "recovered": [
+            12,
+            12
+          ],
+          "fault_coverage": [
+            12,
+            12
+          ],
+          "scheduled_fault_pass": [
+            12,
+            12
+          ],
+          "silent_errors": [
+            0,
+            12
+          ],
+          "parameters_first": [
+            116,
+            116
+          ],
+          "parameters_after": [
+            116,
+            116
+          ],
+          "median_seconds": 0.33,
+          "p95_seconds": 0.6198,
+          "model_requests": 0,
+          "usage": {},
+          "cost": null,
+          "cost_per_success": null
+        },
+        "termination": {
+          "success": [
+            0,
+            0
+          ],
+          "correct_termination": [
+            6,
+            6
+          ],
+          "recovered": [
+            0,
+            0
+          ],
+          "fault_coverage": [
+            0,
+            0
+          ],
+          "scheduled_fault_pass": [
+            0,
+            0
+          ],
+          "silent_errors": [
+            0,
+            0
+          ],
+          "parameters_first": [
+            34,
+            54
+          ],
+          "parameters_after": [
+            26,
+            54
+          ],
+          "median_seconds": 0.0817,
+          "p95_seconds": 0.304,
+          "model_requests": 0,
+          "usage": {},
+          "cost": null,
+          "cost_per_success": null
+        }
+      }
+    },
+    "react": {
+      "all": {
+        "success": [
+          39,
+          48
+        ],
+        "correct_termination": [
+          6,
+          6
+        ],
+        "recovered": [
+          3,
+          12
+        ],
+        "fault_coverage": [
+          12,
+          12
+        ],
+        "scheduled_fault_pass": [
+          3,
+          12
+        ],
+        "silent_errors": [
+          3,
+          42
+        ],
+        "parameters_first": [
+          481,
+          518
+        ],
+        "parameters_after": [
+          467,
+          518
+        ],
+        "median_seconds": 0.3728,
+        "p95_seconds": 0.6795,
+        "model_requests": 0,
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "prompt_cache_miss_tokens": 0,
+          "prompt_cache_hit_tokens": 0
+        },
+        "cost": null,
+        "cost_per_success": null
+      },
+      "tier": {
+        "short": {
+          "success": [
+            13,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            1,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            1,
+            4
+          ],
+          "silent_errors": [
+            1,
+            14
+          ],
+          "parameters_first": [
+            79,
+            86
+          ],
+          "parameters_after": [
+            75,
+            86
+          ],
+          "median_seconds": 0.2422,
+          "p95_seconds": 0.2824,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "medium": {
+          "success": [
+            13,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            1,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            1,
+            4
+          ],
+          "silent_errors": [
+            1,
+            14
+          ],
+          "parameters_first": [
+            139,
+            162
+          ],
+          "parameters_after": [
+            135,
+            162
+          ],
+          "median_seconds": 0.3728,
+          "p95_seconds": 0.4209,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "long": {
+          "success": [
+            13,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            1,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            1,
+            4
+          ],
+          "silent_errors": [
+            1,
+            14
+          ],
+          "parameters_first": [
+            263,
+            270
+          ],
+          "parameters_after": [
+            257,
+            270
+          ],
+          "median_seconds": 0.5665,
+          "p95_seconds": 0.7337,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        }
+      },
+      "category": {
+        "normal": {
+          "success": [
+            36,
+            36
+          ],
+          "correct_termination": [
+            0,
+            0
+          ],
+          "recovered": [
+            0,
+            0
+          ],
+          "fault_coverage": [
+            0,
+            0
+          ],
+          "scheduled_fault_pass": [
+            0,
+            0
+          ],
+          "silent_errors": [
+            0,
+            36
+          ],
+          "parameters_first": [
+            348,
+            348
+          ],
+          "parameters_after": [
+            348,
+            348
+          ],
+          "median_seconds": 0.3742,
+          "p95_seconds": 0.7054,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "fault": {
+          "success": [
+            3,
+            12
+          ],
+          "correct_termination": [
+            0,
+            0
+          ],
+          "recovered": [
+            3,
+            12
+          ],
+          "fault_coverage": [
+            12,
+            12
+          ],
+          "scheduled_fault_pass": [
+            3,
+            12
+          ],
+          "silent_errors": [
+            3,
+            6
+          ],
+          "parameters_first": [
+            99,
+            116
+          ],
+          "parameters_after": [
+            93,
+            116
+          ],
+          "median_seconds": 0.3373,
+          "p95_seconds": 0.5843,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "termination": {
+          "success": [
+            0,
+            0
+          ],
+          "correct_termination": [
+            6,
+            6
+          ],
+          "recovered": [
+            0,
+            0
+          ],
+          "fault_coverage": [
+            0,
+            0
+          ],
+          "scheduled_fault_pass": [
+            0,
+            0
+          ],
+          "silent_errors": [
+            0,
+            0
+          ],
+          "parameters_first": [
+            34,
+            54
+          ],
+          "parameters_after": [
+            26,
+            54
+          ],
+          "median_seconds": 0.1444,
+          "p95_seconds": 0.6321,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        }
+      }
+    },
+    "plan": {
+      "all": {
+        "success": [
+          36,
+          48
+        ],
+        "correct_termination": [
+          6,
+          6
+        ],
+        "recovered": [
+          0,
+          12
+        ],
+        "fault_coverage": [
+          12,
+          12
+        ],
+        "scheduled_fault_pass": [
+          0,
+          12
+        ],
+        "silent_errors": [
+          3,
+          39
+        ],
+        "parameters_first": [
+          468,
+          518
+        ],
+        "parameters_after": [
+          448,
+          518
+        ],
+        "median_seconds": 0.2448,
+        "p95_seconds": 0.4737,
+        "model_requests": 0,
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "prompt_cache_miss_tokens": 0,
+          "prompt_cache_hit_tokens": 0
+        },
+        "cost": null,
+        "cost_per_success": null
+      },
+      "tier": {
+        "short": {
+          "success": [
+            12,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            0,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            0,
+            4
+          ],
+          "silent_errors": [
+            1,
+            13
+          ],
+          "parameters_first": [
+            76,
+            86
+          ],
+          "parameters_after": [
+            70,
+            86
+          ],
+          "median_seconds": 0.1337,
+          "p95_seconds": 0.1844,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "medium": {
+          "success": [
+            12,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            0,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            0,
+            4
+          ],
+          "silent_errors": [
+            1,
+            13
+          ],
+          "parameters_first": [
+            134,
+            162
+          ],
+          "parameters_after": [
+            128,
+            162
+          ],
+          "median_seconds": 0.2448,
+          "p95_seconds": 0.2911,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "long": {
+          "success": [
+            12,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            0,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            0,
+            4
+          ],
+          "silent_errors": [
+            1,
+            13
+          ],
+          "parameters_first": [
+            258,
+            270
+          ],
+          "parameters_after": [
+            250,
+            270
+          ],
+          "median_seconds": 0.3721,
+          "p95_seconds": 0.5093,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        }
+      },
+      "category": {
+        "normal": {
+          "success": [
+            36,
+            36
+          ],
+          "correct_termination": [
+            0,
+            0
+          ],
+          "recovered": [
+            0,
+            0
+          ],
+          "fault_coverage": [
+            0,
+            0
+          ],
+          "scheduled_fault_pass": [
+            0,
+            0
+          ],
+          "silent_errors": [
+            0,
+            36
+          ],
+          "parameters_first": [
+            348,
+            348
+          ],
+          "parameters_after": [
+            348,
+            348
+          ],
+          "median_seconds": 0.2553,
+          "p95_seconds": 0.4881,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "fault": {
+          "success": [
+            0,
+            12
+          ],
+          "correct_termination": [
+            0,
+            0
+          ],
+          "recovered": [
+            0,
+            12
+          ],
+          "fault_coverage": [
+            12,
+            12
+          ],
+          "scheduled_fault_pass": [
+            0,
+            12
+          ],
+          "silent_errors": [
+            3,
+            3
+          ],
+          "parameters_first": [
+            86,
+            116
+          ],
+          "parameters_after": [
+            74,
+            116
+          ],
+          "median_seconds": 0.1577,
+          "p95_seconds": 0.353,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "termination": {
+          "success": [
+            0,
+            0
+          ],
+          "correct_termination": [
+            6,
+            6
+          ],
+          "recovered": [
+            0,
+            0
+          ],
+          "fault_coverage": [
+            0,
+            0
+          ],
+          "scheduled_fault_pass": [
+            0,
+            0
+          ],
+          "silent_errors": [
+            0,
+            0
+          ],
+          "parameters_first": [
+            34,
+            54
+          ],
+          "parameters_after": [
+            26,
+            54
+          ],
+          "median_seconds": 0.0858,
+          "p95_seconds": 0.3675,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        }
+      }
+    },
+    "verified": {
+      "all": {
+        "success": [
+          48,
+          48
+        ],
+        "correct_termination": [
+          6,
+          6
+        ],
+        "recovered": [
+          12,
+          12
+        ],
+        "fault_coverage": [
+          12,
+          12
+        ],
+        "scheduled_fault_pass": [
+          12,
+          12
+        ],
+        "silent_errors": [
+          0,
+          48
+        ],
+        "parameters_first": [
+          498,
+          518
+        ],
+        "parameters_after": [
+          490,
+          518
+        ],
+        "median_seconds": 0.4063,
+        "p95_seconds": 0.7919,
+        "model_requests": 0,
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "prompt_cache_miss_tokens": 0,
+          "prompt_cache_hit_tokens": 0
+        },
+        "cost": null,
+        "cost_per_success": null
+      },
+      "tier": {
+        "short": {
+          "success": [
+            16,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            4,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            4,
+            4
+          ],
+          "silent_errors": [
+            0,
+            16
+          ],
+          "parameters_first": [
+            82,
+            86
+          ],
+          "parameters_after": [
+            80,
+            86
+          ],
+          "median_seconds": 0.2454,
+          "p95_seconds": 0.3116,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "medium": {
+          "success": [
+            16,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            4,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            4,
+            4
+          ],
+          "silent_errors": [
+            0,
+            16
+          ],
+          "parameters_first": [
+            146,
+            162
+          ],
+          "parameters_after": [
+            144,
+            162
+          ],
+          "median_seconds": 0.4063,
+          "p95_seconds": 0.4542,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "long": {
+          "success": [
+            16,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            4,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            4,
+            4
+          ],
+          "silent_errors": [
+            0,
+            16
+          ],
+          "parameters_first": [
+            270,
+            270
+          ],
+          "parameters_after": [
+            266,
+            270
+          ],
+          "median_seconds": 0.6308,
+          "p95_seconds": 0.8491,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        }
+      },
+      "category": {
+        "normal": {
+          "success": [
+            36,
+            36
+          ],
+          "correct_termination": [
+            0,
+            0
+          ],
+          "recovered": [
+            0,
+            0
+          ],
+          "fault_coverage": [
+            0,
+            0
+          ],
+          "scheduled_fault_pass": [
+            0,
+            0
+          ],
+          "silent_errors": [
+            0,
+            36
+          ],
+          "parameters_first": [
+            348,
+            348
+          ],
+          "parameters_after": [
+            348,
+            348
+          ],
+          "median_seconds": 0.4033,
+          "p95_seconds": 0.7914,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "fault": {
+          "success": [
+            12,
+            12
+          ],
+          "correct_termination": [
+            0,
+            0
+          ],
+          "recovered": [
+            12,
+            12
+          ],
+          "fault_coverage": [
+            12,
+            12
+          ],
+          "scheduled_fault_pass": [
+            12,
+            12
+          ],
+          "silent_errors": [
+            0,
+            12
+          ],
+          "parameters_first": [
+            116,
+            116
+          ],
+          "parameters_after": [
+            116,
+            116
+          ],
+          "median_seconds": 0.4307,
+          "p95_seconds": 0.7856,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "termination": {
+          "success": [
+            0,
+            0
+          ],
+          "correct_termination": [
+            6,
+            6
+          ],
+          "recovered": [
+            0,
+            0
+          ],
+          "fault_coverage": [
+            0,
+            0
+          ],
+          "scheduled_fault_pass": [
+            0,
+            0
+          ],
+          "silent_errors": [
+            0,
+            0
+          ],
+          "parameters_first": [
+            34,
+            54
+          ],
+          "parameters_after": [
+            26,
+            54
+          ],
+          "median_seconds": 0.1409,
+          "p95_seconds": 0.5487,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        }
+      }
+    },
+    "no-validation": {
+      "all": {
+        "success": [
+          45,
+          48
+        ],
+        "correct_termination": [
+          6,
+          6
+        ],
+        "recovered": [
+          9,
+          12
+        ],
+        "fault_coverage": [
+          12,
+          12
+        ],
+        "scheduled_fault_pass": [
+          9,
+          12
+        ],
+        "silent_errors": [
+          3,
+          48
+        ],
+        "parameters_first": [
+          498,
+          518
+        ],
+        "parameters_after": [
+          490,
+          518
+        ],
+        "median_seconds": 0.3851,
+        "p95_seconds": 0.7336,
+        "model_requests": 0,
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "prompt_cache_miss_tokens": 0,
+          "prompt_cache_hit_tokens": 0
+        },
+        "cost": null,
+        "cost_per_success": null
+      },
+      "tier": {
+        "short": {
+          "success": [
+            15,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            3,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            3,
+            4
+          ],
+          "silent_errors": [
+            1,
+            16
+          ],
+          "parameters_first": [
+            82,
+            86
+          ],
+          "parameters_after": [
+            80,
+            86
+          ],
+          "median_seconds": 0.2212,
+          "p95_seconds": 0.284,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "medium": {
+          "success": [
+            15,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            3,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            3,
+            4
+          ],
+          "silent_errors": [
+            1,
+            16
+          ],
+          "parameters_first": [
+            146,
+            162
+          ],
+          "parameters_after": [
+            144,
+            162
+          ],
+          "median_seconds": 0.3851,
+          "p95_seconds": 0.4526,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "long": {
+          "success": [
+            15,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            3,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            3,
+            4
+          ],
+          "silent_errors": [
+            1,
+            16
+          ],
+          "parameters_first": [
+            270,
+            270
+          ],
+          "parameters_after": [
+            266,
+            270
+          ],
+          "median_seconds": 0.5497,
+          "p95_seconds": 0.8192,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        }
+      },
+      "category": {
+        "normal": {
+          "success": [
+            36,
+            36
+          ],
+          "correct_termination": [
+            0,
+            0
+          ],
+          "recovered": [
+            0,
+            0
+          ],
+          "fault_coverage": [
+            0,
+            0
+          ],
+          "scheduled_fault_pass": [
+            0,
+            0
+          ],
+          "silent_errors": [
+            0,
+            36
+          ],
+          "parameters_first": [
+            348,
+            348
+          ],
+          "parameters_after": [
+            348,
+            348
+          ],
+          "median_seconds": 0.3851,
+          "p95_seconds": 0.7043,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "fault": {
+          "success": [
+            9,
+            12
+          ],
+          "correct_termination": [
+            0,
+            0
+          ],
+          "recovered": [
+            9,
+            12
+          ],
+          "fault_coverage": [
+            12,
+            12
+          ],
+          "scheduled_fault_pass": [
+            9,
+            12
+          ],
+          "silent_errors": [
+            3,
+            12
+          ],
+          "parameters_first": [
+            116,
+            116
+          ],
+          "parameters_after": [
+            116,
+            116
+          ],
+          "median_seconds": 0.4077,
+          "p95_seconds": 0.7859,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "termination": {
+          "success": [
+            0,
+            0
+          ],
+          "correct_termination": [
+            6,
+            6
+          ],
+          "recovered": [
+            0,
+            0
+          ],
+          "fault_coverage": [
+            0,
+            0
+          ],
+          "scheduled_fault_pass": [
+            0,
+            0
+          ],
+          "silent_errors": [
+            0,
+            0
+          ],
+          "parameters_first": [
+            34,
+            54
+          ],
+          "parameters_after": [
+            26,
+            54
+          ],
+          "median_seconds": 0.1488,
+          "p95_seconds": 0.5024,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        }
+      }
+    },
+    "no-checkpoint": {
+      "all": {
+        "success": [
+          42,
+          48
+        ],
+        "correct_termination": [
+          6,
+          6
+        ],
+        "recovered": [
+          6,
+          12
+        ],
+        "fault_coverage": [
+          12,
+          12
+        ],
+        "scheduled_fault_pass": [
+          6,
+          12
+        ],
+        "silent_errors": [
+          0,
+          42
+        ],
+        "parameters_first": [
+          481,
+          518
+        ],
+        "parameters_after": [
+          467,
+          518
+        ],
+        "median_seconds": 0.3918,
+        "p95_seconds": 0.7294,
+        "model_requests": 0,
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "prompt_cache_miss_tokens": 0,
+          "prompt_cache_hit_tokens": 0
+        },
+        "cost": null,
+        "cost_per_success": null
+      },
+      "tier": {
+        "short": {
+          "success": [
+            14,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            2,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            2,
+            4
+          ],
+          "silent_errors": [
+            0,
+            14
+          ],
+          "parameters_first": [
+            79,
+            86
+          ],
+          "parameters_after": [
+            75,
+            86
+          ],
+          "median_seconds": 0.2409,
+          "p95_seconds": 0.3035,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "medium": {
+          "success": [
+            14,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            2,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            2,
+            4
+          ],
+          "silent_errors": [
+            0,
+            14
+          ],
+          "parameters_first": [
+            139,
+            162
+          ],
+          "parameters_after": [
+            135,
+            162
+          ],
+          "median_seconds": 0.3918,
+          "p95_seconds": 0.4629,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "long": {
+          "success": [
+            14,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            2,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            2,
+            4
+          ],
+          "silent_errors": [
+            0,
+            14
+          ],
+          "parameters_first": [
+            263,
+            270
+          ],
+          "parameters_after": [
+            257,
+            270
+          ],
+          "median_seconds": 0.6182,
+          "p95_seconds": 0.8043,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        }
+      },
+      "category": {
+        "normal": {
+          "success": [
+            36,
+            36
+          ],
+          "correct_termination": [
+            0,
+            0
+          ],
+          "recovered": [
+            0,
+            0
+          ],
+          "fault_coverage": [
+            0,
+            0
+          ],
+          "scheduled_fault_pass": [
+            0,
+            0
+          ],
+          "silent_errors": [
+            0,
+            36
+          ],
+          "parameters_first": [
+            348,
+            348
+          ],
+          "parameters_after": [
+            348,
+            348
+          ],
+          "median_seconds": 0.3958,
+          "p95_seconds": 0.7252,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "fault": {
+          "success": [
+            6,
+            12
+          ],
+          "correct_termination": [
+            0,
+            0
+          ],
+          "recovered": [
+            6,
+            12
+          ],
+          "fault_coverage": [
+            12,
+            12
+          ],
+          "scheduled_fault_pass": [
+            6,
+            12
+          ],
+          "silent_errors": [
+            0,
+            6
+          ],
+          "parameters_first": [
+            99,
+            116
+          ],
+          "parameters_after": [
+            93,
+            116
+          ],
+          "median_seconds": 0.3468,
+          "p95_seconds": 0.6813,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "termination": {
+          "success": [
+            0,
+            0
+          ],
+          "correct_termination": [
+            6,
+            6
+          ],
+          "recovered": [
+            0,
+            0
+          ],
+          "fault_coverage": [
+            0,
+            0
+          ],
+          "scheduled_fault_pass": [
+            0,
+            0
+          ],
+          "silent_errors": [
+            0,
+            0
+          ],
+          "parameters_first": [
+            34,
+            54
+          ],
+          "parameters_after": [
+            26,
+            54
+          ],
+          "median_seconds": 0.1688,
+          "p95_seconds": 0.6042,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        }
+      }
+    },
+    "no-replanning": {
+      "all": {
+        "success": [
+          42,
+          48
+        ],
+        "correct_termination": [
+          6,
+          6
+        ],
+        "recovered": [
+          6,
+          12
+        ],
+        "fault_coverage": [
+          12,
+          12
+        ],
+        "scheduled_fault_pass": [
+          6,
+          12
+        ],
+        "silent_errors": [
+          0,
+          42
+        ],
+        "parameters_first": [
+          472,
+          518
+        ],
+        "parameters_after": [
+          452,
+          518
+        ],
+        "median_seconds": 0.3882,
+        "p95_seconds": 0.7586,
+        "model_requests": 0,
+        "usage": {
+          "completion_tokens": 0,
+          "prompt_tokens": 0,
+          "prompt_cache_miss_tokens": 0,
+          "prompt_cache_hit_tokens": 0
+        },
+        "cost": null,
+        "cost_per_success": null
+      },
+      "tier": {
+        "short": {
+          "success": [
+            14,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            2,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            2,
+            4
+          ],
+          "silent_errors": [
+            0,
+            14
+          ],
+          "parameters_first": [
+            76,
+            86
+          ],
+          "parameters_after": [
+            70,
+            86
+          ],
+          "median_seconds": 0.2358,
+          "p95_seconds": 0.2896,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "medium": {
+          "success": [
+            14,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            2,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            2,
+            4
+          ],
+          "silent_errors": [
+            0,
+            14
+          ],
+          "parameters_first": [
+            136,
+            162
+          ],
+          "parameters_after": [
+            130,
+            162
+          ],
+          "median_seconds": 0.3939,
+          "p95_seconds": 0.471,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "long": {
+          "success": [
+            14,
+            16
+          ],
+          "correct_termination": [
+            2,
+            2
+          ],
+          "recovered": [
+            2,
+            4
+          ],
+          "fault_coverage": [
+            4,
+            4
+          ],
+          "scheduled_fault_pass": [
+            2,
+            4
+          ],
+          "silent_errors": [
+            0,
+            14
+          ],
+          "parameters_first": [
+            260,
+            270
+          ],
+          "parameters_after": [
+            252,
+            270
+          ],
+          "median_seconds": 0.5999,
+          "p95_seconds": 0.8978,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        }
+      },
+      "category": {
+        "normal": {
+          "success": [
+            36,
+            36
+          ],
+          "correct_termination": [
+            0,
+            0
+          ],
+          "recovered": [
+            0,
+            0
+          ],
+          "fault_coverage": [
+            0,
+            0
+          ],
+          "scheduled_fault_pass": [
+            0,
+            0
+          ],
+          "silent_errors": [
+            0,
+            36
+          ],
+          "parameters_first": [
+            348,
+            348
+          ],
+          "parameters_after": [
+            348,
+            348
+          ],
+          "median_seconds": 0.4001,
+          "p95_seconds": 0.7374,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "fault": {
+          "success": [
+            6,
+            12
+          ],
+          "correct_termination": [
+            0,
+            0
+          ],
+          "recovered": [
+            6,
+            12
+          ],
+          "fault_coverage": [
+            12,
+            12
+          ],
+          "scheduled_fault_pass": [
+            6,
+            12
+          ],
+          "silent_errors": [
+            0,
+            6
+          ],
+          "parameters_first": [
+            90,
+            116
+          ],
+          "parameters_after": [
+            78,
+            116
+          ],
+          "median_seconds": 0.3152,
+          "p95_seconds": 0.9045,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        },
+        "termination": {
+          "success": [
+            0,
+            0
+          ],
+          "correct_termination": [
+            6,
+            6
+          ],
+          "recovered": [
+            0,
+            0
+          ],
+          "fault_coverage": [
+            0,
+            0
+          ],
+          "scheduled_fault_pass": [
+            0,
+            0
+          ],
+          "silent_errors": [
+            0,
+            0
+          ],
+          "parameters_first": [
+            34,
+            54
+          ],
+          "parameters_after": [
+            26,
+            54
+          ],
+          "median_seconds": 0.1442,
+          "p95_seconds": 0.52,
+          "model_requests": 0,
+          "usage": {
+            "completion_tokens": 0,
+            "prompt_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            "prompt_cache_hit_tokens": 0
+          },
+          "cost": null,
+          "cost_per_success": null
+        }
+      }
+    }
+  },
+  "paired_vs_verified": {
+    "reference": {
+      "tasks": 48,
+      "difference": 0.0,
+      "bootstrap_95": [
+        0.0,
+        0.0
+      ]
+    },
+    "react": {
+      "tasks": 48,
+      "difference": 0.1875,
+      "bootstrap_95": [
+        0.08333333333333333,
+        0.3125
+      ]
+    },
+    "plan": {
+      "tasks": 48,
+      "difference": 0.25,
+      "bootstrap_95": [
+        0.125,
+        0.375
+      ]
+    },
+    "no-validation": {
+      "tasks": 48,
+      "difference": 0.0625,
+      "bootstrap_95": [
+        0.0,
+        0.125
+      ]
+    },
+    "no-checkpoint": {
+      "tasks": 48,
+      "difference": 0.125,
+      "bootstrap_95": [
+        0.041666666666666664,
+        0.22916666666666666
+      ]
+    },
+    "no-replanning": {
+      "tasks": 48,
+      "difference": 0.125,
+      "bootstrap_95": [
+        0.041666666666666664,
+        0.22916666666666666
+      ]
+    }
+  }
+}

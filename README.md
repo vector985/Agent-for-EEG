@@ -1,151 +1,133 @@
-# Medical LLM (LangChain + Streamlit)
+# Agent4EEG · 可验证的脑电分析 Agent
 
-A professional medical Q&A assistant built with:
-- `Streamlit` for the web UI
-- `LangChain` for orchestration
-- `Chroma` for document retrieval (RAG)
-- `Neo4j` for medical knowledge graph queries
-- `DeepSeek-V3.2` (via SiliconFlow) as the default LLM
+Agent4EEG 将自然语言分析需求转成多步工具调用，在本地读取 BDF/EDF，生成 EEG 频段功率、时频图和事件相关电位（ERP）。项目采用 DeepSeek Function Calling 和 14 个类型化工具，由执行器校验任务约束、记录产物依赖，并从中断点恢复。
 
-## Features
+`Python` · `DeepSeek Function Calling` · `Pydantic` · `SQLite` · `MNE-Python` · `SciPy`
 
-- Streamlit chat interface with:
-  - conversation memory
-  - latency display
-  - dynamic follow-up question suggestions (updated after each turn)
-- Multi-tool agent routing:
-  - generic QA
-  - vector retrieval QA
-  - knowledge graph QA
-  - fallback web search
-- Retrieval-augmented answers from local files (`data/inputs`)
-- Graph-augmented answers from Neo4j
+## 先跑一个故障恢复案例
 
-## Architecture
+在项目根目录使用 Python 3.10 或更新版本。演示自动生成合成 BDF，以预设模型响应驱动同一套 Agent 执行器，无需 API Key。
 
-1. **UI Layer**: `app.py`  
-   Handles chat rendering, session state, dynamic follow-up suggestions, and user interaction.
-
-2. **Service Layer**: `service.py`  
-   Rewrites follow-up user messages into standalone questions using recent chat history.
-
-3. **Agent Layer**: `agent.py`  
-   Uses a ReAct-style agent with four tools:
-   - `generic_func`
-   - `retrival_func`
-   - `graph_func`
-   - `search_func`
-
-4. **Prompt Layer**: `prompt.py`  
-   Defines all prompt templates (generic, retrieval, graph, search, summary).
-
-5. **Knowledge Sources**
-   - Vector DB: `data/db` (built from `data/inputs`)
-   - Graph DB: external Neo4j instance queried via templates in `config.py`
-
-## Requirements
-
-- Python `3.10+` (tested with 3.11)
-- Neo4j (optional, but required for graph-based answers)
-- Internet access to SiliconFlow API endpoint
-
-## Installation
-
-```bash
-pip install -r requirements.txt
+```powershell
+python -m pip install -e .
+python -m benchmarks.run --split holdout --task holdout-medium-15 --strategies react verified --output runs/agent-demo
 ```
 
-## Environment Variables
-
-Set values in `.env`:
-
-```env
-SILICONFLOW_API_KEY=<your_api_key>
-SILICONFLOW_API_BASE=https://api.siliconflow.cn/v1
-
-SILICONFLOW_EMBEDDINGS_MODEL=BAAI/bge-large-zh-v1.5
-SILICONFLOW_LLM_MODEL=deepseek-ai/DeepSeek-V3.2
-
-TEMPERATURE=0
-MAX_TOKENS=1000
-VERBOSE=False
-
-NEO4J_URI=neo4j://localhost:7687
-NEO4J_USERNAME=neo4j
-NEO4J_PASSWORD=<your_password>
-```
-
-Security note:
-- Never commit real API keys or database credentials.
-- If a key was exposed, rotate it immediately.
-
-## Build / Refresh Vector Knowledge Base
-
-Put your source files into `data/inputs/` (`.txt`, `.csv`, `.pdf`), then run:
-
-```bash
-python data_process.py
-```
-
-This will chunk documents, embed them, and persist them to `data/db`.
-
-## Run the App
-
-```bash
-python -m streamlit run app.py
-```
-
-Open the local URL printed in the terminal.
-
-## How to Update Knowledge
-
-### 1) Document Knowledge (RAG)
-- Add or edit files in `data/inputs/`
-- Re-run `python data_process.py`
-
-### 2) Graph Knowledge (Neo4j)
-- Update your Neo4j nodes/relations/properties
-- Edit query templates in `config.py` if you add new query patterns
-
-### 3) Prompt / Behavior Rules
-- Modify templates in `prompt.py`
-- Modify agent tool routing logic in `agent.py` if needed
-
-## Project Structure
+该任务要求选通道、做 50 Hz 陷波、计算 Welch 功率谱并生成频段功率表和柱状图。评测在 Welch 文件发布后、产物索引提交前注入一次中断。
 
 ```text
-.
-├── app.py             # Streamlit UI
-├── service.py         # Message rewrite / service logic
-├── agent.py           # ReAct agent and tools
-├── prompt.py          # Prompt templates
-├── config.py          # Knowledge graph template mappings
-├── utils.py           # Model, embedding, and Neo4j helpers
-├── data_process.py    # Build vector DB from local files
-├── requirements.txt
-└── data/
-    ├── inputs/        # Source documents
-    └── db/            # Chroma persisted vector store
+holdout-medium-15 1 react interrupted
+holdout-medium-15 1 verified PASS
 ```
 
-## Troubleshooting
+打开 `runs/agent-demo/benchmark_report.md` 查看对照结果。`runs/agent-demo/executions/holdout-medium-15/1/verified/` 下的 `events.jsonl` 可依次看到 `fault`、`resume` 和 Welch 重新提交，`report.md` 链接到最终 CSV、PNG 和中间产物。
 
-### `ModuleNotFoundError`
-Install dependencies in the same Python environment used to run Streamlit:
+## 实现
 
-```bash
-which python
-which streamlit
-pip install -r requirements.txt
+```mermaid
+flowchart TD
+  A[自然语言与任务约束] --> B[DeepSeek 策略编排]
+  B -->|Function Calling 或 JSON 计划| C[类型化工具执行器]
+  C --> D[本地 EEG 分析]
+  C -->|校验与提交| E[SQLite 检查点与产物索引]
+  C -->|结构化错误反馈| B
+  E -->|恢复会话与产物| C
 ```
 
-### No graph answers
-- Verify Neo4j is running
-- Check `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD`
-- Confirm graph data contains expected entities and relationships
+| 模块 | 实现 |
+| --- | --- |
+| [Agent 编排](src/eeg_agent/model.py) | 对接 DeepSeek 和百度千帆的兼容接口，从 Pydantic 工具定义生成 Function Calling schema。支持 ReAct、Plan-and-Execute、带执行验证的 ReAct，以及可选的带出处参考条目和工具依赖图。 |
+| [任务约束](src/eeg_agent/workflow.py) | 校验通道、频段、单位、禁用操作和输出。结束时沿产物依赖链核对必需的预处理。相对功率缺少分母或 ERP 缺少关键参数时，CLI 会先请求澄清。 |
+| [执行与恢复](src/eeg_agent/engine.py) | 将助手消息、工具回执、参数和事件写入 SQLite。产物通过校验后发布，索引与提交事件在同一事务写入。恢复时校验 SHA-256 和依赖，复用完整产物并重做未提交步骤。 |
+| [评测](benchmarks/run.py) | 用同一任务集对照固定流程、三种 Agent 策略及三个消融版本，自动评分任务完成、预期终止、注入故障恢复和静默错误。支持离线回放和在线实验。 |
 
-### Retrieval quality is weak
-- Add better source documents to `data/inputs`
-- Rebuild vector DB with `python data_process.py`
-- Tune chunking parameters in `data_process.py`
+## 评测证据
 
+留出集包含 **54 道合成 EEG 任务**，按参考流程长度分为 3–4、5–7、8–10 步。7 种策略各运行一次，共 **378 次离线回放**。其中 48 道任务可完成，含 12 道故障注入任务，另有 6 道预期终止任务。
+
+| 策略 | 可完成任务通过 | 故障恢复 | 静默错误 |
+| --- | ---: | ---: | ---: |
+| 固定参数参考流程 | 48/48 | 12/12 | 0/48 |
+| ReAct | 39/48 | 3/12 | 3/42 |
+| Plan-and-Execute | 36/48 | 0/12 | 3/39 |
+| 带执行验证的 ReAct (`verified`) | **48/48** | **12/12** | **0/48** |
+| 关闭产物验证 | 45/48 | 9/12 | 3/48 |
+| 关闭断点恢复 | 42/48 | 6/12 | 0/42 |
+| 关闭反馈重规划 | 42/48 | 6/12 | 0/42 |
+
+所有策略均正确终止 6/6 道预期终止任务。静默错误指流程报告成功但自动评分失败，分母为该策略报告成功的次数。回放使用标注步骤及预设响应，数字衡量预设故障下的执行机制。在线模型效果、成本和检索收益仍待实验验证。[验收记录](results/ACCEPTANCE.md) · [留出集明细](results/benchmark-holdout/benchmark_report.md) · [逐次评分](results/benchmark-holdout/scores.jsonl)
+
+```powershell
+python -m benchmarks.run --split holdout --output runs/holdout-replay --strategies reference react plan verified no-validation no-checkpoint no-replanning
+python -m unittest discover -s tests -v
+```
+
+## 分析自己的数据
+
+### 自然语言
+
+将对应密钥放在环境变量或 `.env` 文件中，替换示例文件路径。指令、必要的通道与采样率元数据、产物 ID 和工具回执随请求发送。原始 EEG、源文件路径和中间产物保存在本地。
+
+```powershell
+python -m eeg_agent ask fixtures/alpha256.bdf '仅用 Cz，计算 8–13 Hz 相对功率，以 1–45 Hz 为分母，画柱状图。' --provider deepseek --env-file .env --run-dir runs/ask-example
+```
+
+| `--provider` | 配置中的默认模型 | 密钥变量 |
+| --- | --- | --- |
+| `deepseek` | `deepseek-flash` | `DEEPSEEK_API_KEY` 或 `author_api_key` |
+| `qianfan` | `deepseek-v4.1-flash` | `QIANFAN_API_KEY` 或 `baidu_api_key` |
+| `qianfan-token-plan` | `deepseek-v4.1-flash` | `QIANFAN_API_KEY` 或 `baidu_api_key` |
+
+可用 `--model`、`--base-url` 和 `--key-var` 覆盖配置，`--strategy` 选择 `react`、`plan` 或默认的 `verified`。`--knowledge references` 加入带出处的条目，`--knowledge graph` 同时加入工具依赖关系。复杂任务可传入 `--constraints task.json`，例如以下 ERP 约束。
+
+```json
+{
+  "outputs": ["erp", "erp_waveform"],
+  "required_processing": ["epoch"],
+  "parameters": {
+    "epoch": {
+      "annotations": ["target", "standard"],
+      "tmin": -0.2,
+      "tmax": 0.5,
+      "baseline": [-0.2, 0]
+    },
+    "erp": {"conditions": ["target", "standard"]}
+  }
+}
+```
+
+### 固定流程与手动恢复
+
+以下命令生成示例文件，并运行频域分析和事件锁定分析。换用真实记录时，将 `synthetic marker` 改为文件里的精确注释标签。
+
+```powershell
+python -m eeg_agent synth fixtures/alpha256.bdf
+python -m eeg_agent analyze fixtures/alpha256.bdf --run-dir runs/example
+python -m eeg_agent erp fixtures/alpha256.bdf --condition 'synthetic marker' --window -0.2 0.5 --baseline -0.2 0 --channel Cz --run-dir runs/erp-example
+python -m eeg_agent status runs/example
+```
+
+默认频域流程为导入、检查、50 Hz 陷波、Welch 功率谱、8–13 Hz 绝对功率和柱状图。绝对功率以 µV² 输出，相对功率输出 0–1 的比例。`--no-notch` 保留原频谱，`--channels Cz Oz` 选择通道，`--band 8 12` 修改频段。`erp` 支持一个条件平均或两个条件平均及按输入顺序的差异波，按记录边界和 `BAD` 注释剔除试次，输出分段 FIF、数值 NPZ 和波形 PNG。
+
+![合成 BDF 的 8–13 Hz 绝对频段功率](results/demo/bandpower.png)
+
+硬中断演示会在绘图发布后、索引提交前以退出码 86 停止。恢复时复用已经校验的 PSD 和功率表，重新绘图。输出目录已存在时，可用 `resume` 或选择新目录。在线任务恢复时可再次传入 `--env-file`。
+
+```powershell
+python -m eeg_agent analyze fixtures/alpha256.bdf --run-dir runs/interrupted --interrupt after_publish
+python -m eeg_agent resume runs/interrupted
+```
+
+### 在线评测
+
+先验证单题连通性。正式对照使用 `--split holdout --live --repeats N`，固定模型、知识配置、任务版本和调用预算。`tasks.jsonl` 记录任务与合成文件 SHA-256，`scores.jsonl` 和 `summary.json` 记录完成情况、时延和 token 用量。可用 `--cost-per-million CACHED UNCACHED OUTPUT` 配置费用统计，并在相同输出目录和配置下续跑。
+
+```powershell
+python -m benchmarks.run --split dev --limit 1 --live --strategies verified --provider deepseek --env-file .env --output runs/live-smoke
+```
+
+## 参考
+
+ERP 工具和任务约束参考 CogEEGAgent 的事件锁定流程与分析契约。项目使用 MNE-Python 和 SciPy，并参考 EEGAgent 与 EEGAgentBench。 [CogEEGAgent 论文](https://arxiv.org/abs/2607.25045) · [CogEEGAgent 代码](https://github.com/dengzhe-hou/CogEEGAgent) · [EEGAgent](https://github.com/rebootingLine/EEGAgent) · [EEGAgentBench](https://github.com/528why/EEGAgentBenchmark) · [MNE-Python](https://mne.tools/) · [SciPy](https://docs.scipy.org/)
+
+[实施计划](IMPLEMENTATION_PLAN.md) · [MIT 许可证](LICENSE)
