@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#152720">
+  <title>Agent4EEG · 脑电分析工作台</title>
+  <link rel="stylesheet" href="/assets/app.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#analysis"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span>Agent4EEG<small>脑电分析工作台</small></span></a>
+    <nav aria-label="工作台导航">
+      <a href="#analysis" aria-current="location"><span aria-hidden="true" class="nav-chart"></span>分析工作台</a>
+      <a href="#tasks"><span aria-hidden="true" class="nav-tasks"></span>任务模板</a>
+      <a href="#execution"><span aria-hidden="true" class="nav-log"></span>执行记录</a>
+      <button type="button" id="settings-open"><span aria-hidden="true" class="nav-settings"></span>模型设置</button>
+    </nav>
+    <div class="local-status"><strong id="workspace-status">本地工作区</strong><small id="workspace-detail">原始数据本机处理</small><small id="connection-label" class="connection-label">未配置模型</small></div>
+  </aside>
+
+  <main id="analysis" class="workspace">
+    <header class="page-header">
+      <div><h1 id="page-title">脑电分析工作台</h1><p id="page-intro">导入记录，查看功率谱、频段功率和 ERP 波形。</p></div>
+      <div class="header-actions">
+        <a id="project-link" class="button secondary" href="https://github.com/vector985/Agent-for-EEG" hidden>GitHub 源码</a>
+        <button id="demo" class="button secondary" type="button">载入合成示例</button>
+        <button id="replay" class="button secondary" type="button" hidden>断点恢复回放</button>
+        <a id="report" class="button secondary" hidden>下载方法报告</a>
+      </div>
+    </header>
+
+    <section class="record-strip" aria-label="当前分析记录">
+      <div class="record-identity"><span class="record-icon" aria-hidden="true"></span><div><span class="record-name" id="record-name">–</span><small id="record-kind">当前记录</small></div></div>
+      <div class="metrics">
+        <div><span>采样率</span><strong id="sample-rate">–</strong><small>Hz</small></div>
+        <div><span>通道数</span><strong id="channel-count">–</strong></div>
+        <div><span>记录时长</span><strong id="duration">–</strong><small>秒</small></div>
+      </div>
+    </section>
+
+    <div class="primary-grid">
+      <div class="control-column">
+      <section class="card setup" aria-labelledby="setup-title">
+        <div class="card-heading"><h2 id="setup-title">分析设置</h2></div>
+        <form id="analysis-form">
+          <label class="file-target" id="file-target" for="recording">
+            <span><strong id="recording-label">选择或拖入本地文件</strong><small id="recording-hint">支持 BDF / EDF</small></span>
+            <span class="file-action" aria-hidden="true">选择文件</span>
+            <input id="recording" type="file" accept=".bdf,.edf" aria-label="选择 BDF 或 EDF 记录">
+          </label>
+          <div id="public-case" class="sample-recording" hidden>
+            <strong>公开示例</strong><small>由 EEG 引擎生成的合成数据</small>
+          </div>
+
+          <fieldset class="mode-select">
+            <legend>分析方式</legend>
+            <label><input type="radio" name="mode" value="spectrum" checked><span>频域</span></label>
+            <label><input type="radio" name="mode" value="erp"><span>ERP</span></label>
+            <label><input type="radio" name="mode" value="agent"><span>模型分析</span></label>
+          </fieldset>
+
+          <div id="spectrum-fields" class="form-fields">
+            <fieldset class="two-fields">
+              <legend>频段（Hz）</legend>
+              <label><span>起始</span><input id="band-start" type="number" min="0" step="any" value="8" required></label>
+              <label><span>结束</span><input id="band-end" type="number" min="0" step="any" value="13" required></label>
+            </fieldset>
+            <label>工频陷波<select id="notch"><option value="50">50 Hz</option><option value="60">60 Hz</option><option value="">关闭</option></select></label>
+            <label>通道 <span class="optional">可选</span><input id="channels" type="text" placeholder="全部 EEG 通道" inputmode="text" autocomplete="off"></label>
+          </div>
+
+          <div id="erp-fields" class="form-fields" hidden>
+            <label>事件标签<input id="condition-1" type="text" placeholder="例如 synthetic marker" autocomplete="off"></label>
+            <label>对照标签 <span class="optional">可选</span><input id="condition-2" type="text" placeholder="第二条件，用于计算差异波" autocomplete="off"></label>
+            <fieldset class="two-fields">
+              <legend>事件窗口（秒）</legend>
+              <label><span>起始</span><input id="epoch-start" type="number" step="any" value="-0.2"></label>
+              <label><span>结束</span><input id="epoch-end" type="number" step="any" value="0.5"></label>
+            </fieldset>
+            <label class="checkbox"><input id="baseline" type="checkbox" checked>基线校正</label>
+            <fieldset class="two-fields" id="baseline-fields">
+              <legend>基线窗口（秒）</legend>
+              <label><span>起始</span><input id="baseline-start" type="number" step="any" value="-0.2"></label>
+              <label><span>结束</span><input id="baseline-end" type="number" step="any" value="0"></label>
+            </fieldset>
+            <label>显示通道 <span class="optional">可选</span><input id="erp-channel" type="text" placeholder="首个通道" autocomplete="off"></label>
+          </div>
+
+          <div id="agent-fields" class="form-fields" hidden>
+            <label>分析指令<textarea id="instruction" rows="4" maxlength="4000" placeholder="仅用 Cz，计算 8–13 Hz 相对功率，以 1–45 Hz 为分母，画柱状图。" autocomplete="off"></textarea></label>
+            <button class="button secondary" type="button" id="agent-settings">配置模型连接</button>
+            <p id="agent-provider" class="field-note">请选择模型并配置连接。</p>
+            <p class="field-note" id="online-note" hidden>模型可读取示例结果。导入自己的记录请使用本地工作台。</p>
+          </div>
+
+          <button class="button primary" id="run" type="submit">开始分析</button>
+          <p id="form-error" class="error" role="alert" hidden></p>
+        </form>
+      </section>
+
+      <section class="card execution" id="execution" aria-labelledby="execution-title">
+        <div class="card-heading"><h2 id="execution-title">执行记录</h2><output id="run-state" class="state" aria-live="polite">就绪</output></div>
+        <ol id="events" class="events"><li class="empty-events">开始分析后显示工具步骤与耗时。</li></ol>
+        <button class="button secondary" type="button" id="resume" hidden>从检查点继续</button>
+      </section>
+      </div>
+
+      <div class="result-column">
+      <section class="card chart-card" aria-labelledby="chart-title">
+        <div class="card-heading chart-heading">
+          <div><h2 id="chart-title">Welch 功率谱</h2><p id="chart-caption">运行分析后显示当前记录的结果。</p></div>
+          <div class="chart-tabs" aria-label="图表类型" hidden id="chart-tabs">
+            <button id="show-line" aria-pressed="true" type="button">频谱</button>
+            <button id="show-power" aria-pressed="false" type="button">频段功率</button>
+          </div>
+        </div>
+        <div class="chart-frame" id="chart-frame">
+          <canvas id="chart" aria-label="分析结果图表" role="img" hidden></canvas>
+          <img id="figure-preview" class="figure-preview" alt="分析工具生成的图表" hidden>
+          <div id="chart-empty" class="chart-empty"><p>等待分析结果</p></div>
+          <output id="chart-readout" class="chart-readout" aria-live="off" hidden></output>
+        </div>
+        <div id="chart-legend" class="chart-legend" aria-label="图例"></div>
+        <p id="band-highlight" class="chart-band" hidden></p>
+        <div id="downloads" class="downloads" hidden></div>
+      </section>
+      <section class="card science-data" aria-labelledby="table-title">
+        <div class="card-heading"><h2 id="table-title">结果明细</h2></div>
+        <div id="result-table" class="table-container"><p class="empty-events">等待分析结果。</p></div>
+      </section>
+
+      <section class="card model-result" id="model-result" aria-labelledby="model-result-title" hidden>
+        <div class="card-heading"><h2 id="model-result-title">模型解读</h2></div>
+        <p id="model-output"></p>
+        <div class="header-actions" id="model-sources" aria-label="查看引用的示例"></div>
+      </section>
+      </div>
+    </div>
+
+    <section id="tasks" class="card task-card" aria-labelledby="tasks-title">
+      <div class="card-heading"><h2 id="tasks-title">任务模板</h2><small id="local-task-copy">选择模板，填入分析方式或指令</small></div>
+      <div class="task-grid">
+        <button type="button" data-task-mode="spectrum"><strong>功率谱与绝对功率</strong><small>Welch 功率谱与频段功率表</small></button>
+        <button type="button" data-task-mode="erp"><strong>ERP 条件对比</strong><small>事件锁定波形与保留试次</small></button>
+        <button type="button" data-local-only data-task-mode="agent" data-prompt="检查记录，列出通道和采样率。"><strong>检查记录</strong><small>通道、采样率、时长和事件注释</small></button>
+        <button type="button" data-local-only data-task-mode="agent" data-prompt="仅用 Cz，去除 50 Hz 工频，输出 Welch 功率谱。"><strong>信号预处理</strong><small>选择通道并应用工频陷波</small></button>
+        <button type="button" data-local-only data-task-mode="agent" data-prompt="仅用 Cz，计算 8–13 Hz 相对功率，以 1–45 Hz 为分母，画柱状图。"><strong>相对频段功率</strong><small>指定分母频段并绘制功率柱状图</small></button>
+        <button type="button" data-local-only data-task-mode="agent" data-prompt="仅用 Cz，画出时频图。"><strong>时频分析</strong><small>指定通道生成 STFT 时频图</small></button>
+        <button type="button" data-online-only data-task-mode="agent" data-prompt="比较合成示例中 Cz 和 Oz 的 8–13 Hz 绝对功率，引用数值和单位。" hidden><strong>解读频段功率</strong><small>比较合成数据中的 Cz 和 Oz</small></button>
+        <button type="button" data-online-only data-task-mode="agent" data-prompt="读取断点恢复回放。在哪一步中断，恢复后完成了哪些分析？" hidden><strong>解读断点恢复</strong><small>核对中断和恢复对应的工具步骤</small></button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <form id="settings-form">
+      <div class="card-heading"><h2 id="settings-title">模型设置</h2><button id="settings-close" class="icon-button" type="button" aria-label="关闭">×</button></div>
+      <label>连接类型<select id="provider"><option value="custom">自定义 OpenAI 兼容接口</option><option value="deepseek">DeepSeek 预设</option><option value="qianfan">百度千帆预设</option><option value="qianfan-token-plan">百度千帆 Token Plan 预设</option></select></label>
+      <label id="custom-address" hidden>API 地址<input id="endpoint" type="url" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1" maxlength="2048"></label>
+      <label>API Key <span class="optional">按服务要求填写</span><input id="api-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+      <div class="model-fields">
+        <label>模型 ID<input id="model" type="text" autocomplete="off" maxlength="200" placeholder="选择模型或填写模型 ID"></label>
+        <button id="fetch-models" type="button" class="button secondary">读取模型</button>
+      </div>
+      <label id="model-choices-wrap" hidden>可用模型<select id="model-choices"></select></label>
+      <p id="settings-hint" class="field-note" role="status"></p>
+      <p class="field-note">使用支持工具调用和浏览器跨域请求的 OpenAI 兼容接口。API Key 仅保存在当前页面内存中。</p>
+      <p class="error" id="settings-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button id="forget-key" type="button" class="button secondary">清除当前 Key</button><button type="submit" class="button primary">保存设置</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

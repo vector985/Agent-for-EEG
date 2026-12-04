@@ -40,6 +40,15 @@ class NoRedirect(HTTPRedirectHandler):
 class Chat:
     def __init__(self, options, env_file=None, transport=None):
         provider = options.get("provider", "deepseek")
+        self.custom = provider == "custom"
+        if self.custom:
+            if transport is None or not options.get("model"):
+                raise EEGError(
+                    "invalid_model", "A custom browser connection requires a model ID"
+                )
+            self.model = options["model"]
+            self.transport = transport
+            return
         default_url, default_model, key_names = PROVIDERS[provider]
         env = dotenv_values(env_file, interpolate=False) if env_file else {}
         explicit_key = options.get("key_var")
@@ -90,10 +99,11 @@ class Chat:
         payload = {
             "model": self.model,
             "messages": messages,
-            "temperature": 0,
-            "max_tokens": 2600,
-            "thinking": {"type": "disabled"},
         }
+        if not self.custom:
+            payload.update(
+                temperature=0, max_tokens=2600, thinking={"type": "disabled"}
+            )
         if tools:
             payload.update(tools=tools, tool_choice="auto")
         else:

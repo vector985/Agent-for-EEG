@@ -11,3 +11,4 @@ fixtures/
 *.edf
 *.bdf
 *.fif
+src/eeg_agent/web_assets/*.js
