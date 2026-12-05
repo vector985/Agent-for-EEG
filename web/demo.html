@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f5f0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Agent4EEG · 脑电分析示例</title>
+  <link rel="stylesheet" href="./assets/demo.css">
+  <script type="module" src="./assets/demo.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="page-width">
+      <a class="wordmark" href="./">Agent4EEG</a>
+      <a class="source-link" href="https://github.com/vector985/Agent-for-EEG">GitHub 源码</a>
+    </div>
+  </header>
+  <main class="page-width">
+    <header class="intro">
+      <h1>脑电分析示例</h1>
+      <p>示例使用合成脑电记录。真实 BDF / EDF 在本地工作台分析。</p>
+    </header>
+
+    <div class="examples" role="group" aria-label="选择示例">
+      <button type="button" data-example="spectrum" aria-pressed="true">频谱与功率</button>
+      <button type="button" data-example="erp" aria-pressed="false">ERP 波形</button>
+      <button type="button" data-example="agent" aria-pressed="false">断点恢复</button>
+    </div>
+
+    <section class="example" id="example" aria-label="示例结果" aria-busy="true">
+      <div class="record-bar">
+        <div class="record">
+          <span id="recording" class="record-name"></span>
+          <span id="record-metadata"></span>
+        </div>
+        <a id="report" class="text-link" download="report.md" hidden>方法报告</a>
+      </div>
+      <p id="case-note" class="case-note"></p>
+      <p id="load-status" class="load-status" role="status">正在读取示例…</p>
+
+      <div class="workbench" id="workbench" hidden>
+        <section class="analysis" aria-labelledby="plot-title">
+          <div class="section-head">
+            <h2 id="plot-title">Welch 功率谱</h2>
+            <div id="plot-switch" class="plot-switch" role="group" aria-label="图表类型" hidden>
+              <button type="button" id="plot-line" aria-pressed="true">频谱</button>
+              <button type="button" id="plot-power" aria-pressed="false">频段功率</button>
+            </div>
+          </div>
+          <div class="plot-frame">
+            <canvas id="plot" role="img" aria-label="脑电数据图表"></canvas>
+            <output id="plot-readout" class="plot-readout" aria-live="off" hidden></output>
+          </div>
+          <div id="plot-legend" class="plot-legend" aria-label="图例"></div>
+
+          <section class="result" aria-labelledby="result-title">
+            <div class="section-head">
+              <h2 id="result-title">频段功率</h2>
+              <nav id="downloads" class="downloads" aria-label="下载结果"></nav>
+            </div>
+            <div id="result-table" class="table-wrap"></div>
+          </section>
+        </section>
+
+        <section class="execution" aria-labelledby="execution-title">
+          <h2 id="execution-title">执行记录</h2>
+          <ol id="events"></ol>
+          <p id="model-count" class="model-count" hidden></p>
+        </section>
+      </div>
+    </section>
+
+    <details class="scope">
+      <summary>本地工作台支持的分析</summary>
+      <ul>
+        <li>检查记录，选择或裁剪通道数据，执行滤波、重参考和重采样。</li>
+        <li>生成 Welch 功率谱、绝对与相对频段功率、波形和时频图。</li>
+        <li>按事件分段，计算 ERP 条件平均和差异波。</li>
+        <li>使用自定义模型调用分析工具，记录各步参数和产物。</li>
+      </ul>
+    </details>
+  </main>
+</body>
+</html>

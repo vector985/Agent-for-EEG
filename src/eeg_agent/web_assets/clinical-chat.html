@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#FAF9F6">
+  <title>Agent4EEG · 分析对话</title>
+  <link rel="stylesheet" href="/assets/clinical.css">
+  <link rel="stylesheet" href="/assets/clinical-chat.css">
+  <script type="module" src="/assets/clinical-chat.js"></script>
+</head>
+<body class="chat-app">
+  <aside class="chat-sidebar" id="chat-sidebar" aria-label="对话导航">
+    <button class="new-chat" id="new-chat" type="button"><span aria-hidden="true">＋</span> 新对话</button>
+    <button class="workspace-entry" id="open-workspace" type="button">本对话工作区</button>
+    <div class="history-heading"><label for="history-search" class="sr-only">搜索对话</label><input id="history-search" type="search" placeholder="搜索对话" spellcheck="false" autocomplete="off"></div>
+    <nav id="history" aria-label="本地分析对话"></nav>
+    <div class="sidebar-footer">
+      <button id="open-settings" type="button">设置</button>
+      <button id="open-skills" type="button">技能</button>
+      <div class="affiliation-marks">
+        <img class="university-crest" src="/assets/cuhksz-crest.png" width="43" height="43" alt="香港中文大学（深圳）校徽">
+        <span class="medicine-crest" role="img" aria-label="香港中文大学（深圳）医学院院徽"></span>
+      </div>
+    </div>
+  </aside>
+
+  <aside class="patient-sidebar" id="patient-sidebar" aria-labelledby="patients-title">
+    <section class="patient-directory" aria-label="患者名单">
+      <header class="patient-heading">
+        <div><h2 id="patients-title">患者</h2><span class="note" id="patient-count"></span></div>
+        <button id="patient-refresh" type="button" disabled>刷新</button>
+      </header>
+      <label for="patient-search" class="sr-only">按姓名或编号搜索患者</label>
+      <input id="patient-search" type="search" placeholder="姓名或编号" spellcheck="false" disabled>
+      <ul id="patient-list" class="patient-list" aria-label="工作区患者"></ul>
+      <div class="patient-actions">
+        <span class="note" id="patient-selected" aria-live="polite"></span>
+        <button id="patient-records" type="button" disabled>选择记录</button>
+        <button class="primary" id="patient-attach" type="button" disabled>加入对话</button>
+        <p class="error" id="patient-error" role="alert" hidden></p>
+      </div>
+    </section>
+    <section class="patient-detail" aria-labelledby="patient-detail-title">
+      <h2 id="patient-detail-title">患者信息</h2>
+      <div id="patient-detail" class="patient-detail-body"><p class="note">点选患者查看采集记录。</p></div>
+    </section>
+  </aside>
+
+  <main class="chat-main" aria-labelledby="conversation-title">
+    <header class="chat-header">
+      <div class="header-label"><button id="toggle-sidebar" class="toggle-sidebar" type="button" aria-controls="chat-sidebar" aria-expanded="true" aria-label="切换对话侧栏">☰</button><h1 id="conversation-title">新对话</h1></div>
+      <div class="row chat-header-actions">
+        <button id="toggle-patients" type="button" aria-controls="patient-sidebar" aria-expanded="false">患者</button>
+        <button id="last-results" type="button" aria-controls="inspector" hidden>查看结果</button>
+      </div>
+    </header>
+    <div class="conversation-scroll" id="conversation-scroll">
+      <section id="welcome" class="chat-welcome">
+        <h2 id="greeting">Hi，你好</h2>
+        <p>查看患者记录和质控，回顾随访变化，或发起多患者科研分析。</p>
+      </section>
+      <ol class="messages" id="messages" aria-label="分析对话记录"></ol>
+    </div>
+    <form id="composer" class="composer">
+      <p id="chat-error" class="error" role="alert" hidden></p>
+      <div class="composer-body">
+        <div class="patient-context" id="patient-context" aria-label="对话患者范围" hidden></div>
+        <label class="sr-only" for="prompt">分析指令或补充参数</label>
+        <textarea id="prompt" rows="2" maxlength="4000" placeholder="问问数据、安排分析，或继续追问…" spellcheck="false"></textarea>
+        <div class="composer-tools">
+          <div class="composer-controls"><button id="composer-model" type="button" title="打开模型设置">本地规则</button></div>
+          <button class="primary" id="send" type="submit">发送</button>
+        </div>
+      </div>
+      <div class="composer-footer"><button id="composer-context" type="button">为此对话选择工作区</button><output id="chat-status" role="status"></output></div>
+      <div id="composer-usage" class="composer-usage" title="用量来自模型服务。速度为模型生成速度，KV 命中为复用的输入 token。" hidden></div>
+      <div class="row examples" id="examples" aria-label="示例指令">
+        <button type="button" data-example="catalog">盘点可用数据</button>
+        <button type="button" data-example="coverage">检查访视覆盖</button>
+        <button type="button" data-example="followup">患者随访复核</button>
+        <button type="button" data-example="research">多患者科研分析</button>
+      </div>
+    </form>
+  </main>
+
+  <aside id="inspector" class="inspector" aria-labelledby="inspector-title" hidden>
+    <div class="inspector-header">
+      <div class="section-title"><h2 id="inspector-title">分析结果</h2><button id="close-inspector" type="button">收起</button></div>
+      <div class="inspector-tabs" aria-label="结果视图">
+        <button type="button" data-pane="chart" aria-pressed="true">图表</button>
+        <button type="button" data-pane="qc" aria-pressed="false">质控</button>
+        <button type="button" data-pane="report" aria-pressed="false">报告</button>
+        <button type="button" data-pane="trace" aria-pressed="false">轨迹</button>
+      </div>
+    </div>
+    <div class="inspector-scroll">
+      <p id="inspect-error" class="error" role="alert" hidden></p>
+      <p id="result-empty" class="note">完成运行后可查看图表和统计。</p>
+      <div id="result-content" hidden>
+        <div class="filter-row" id="result-record-row"><label>记录<select id="result-record"></select></label></div>
+        <div id="chart-pane">
+          <div class="filter-row"><label>指标<select id="result-feature"></select></label><label id="chart-choice-wrap" hidden>图表<select id="chart-choice"></select></label></div>
+          <div id="result-notes"></div>
+          <figure id="plot" hidden><figcaption id="plot-title"></figcaption><div id="chart"></div></figure>
+          <div id="result-table" class="table-scroll"></div>
+          <div id="stats-result"></div>
+        </div>
+      </div>
+      <section id="qc-pane" hidden aria-label="质量控制"><div id="qc"><p class="note">完成运行后可查看质控。</p></div></section>
+      <section id="report-pane" hidden aria-label="方法报告">
+        <div id="downloads" class="row report-downloads"></div>
+        <div id="report-preview"><p class="note">完成运行后可打开报告。</p></div>
+      </section>
+      <section id="trace-pane" hidden aria-label="执行轨迹">
+        <div class="section-title"><h3>执行轨迹</h3><output id="trace-count">0 步</output></div>
+        <div id="trace"></div>
+      </section>
+    </div>
+  </aside>
+
+  <dialog id="case-picker" aria-labelledby="case-picker-title">
+    <form id="case-form">
+      <div class="section-title"><h2 id="case-picker-title">患者记录</h2><button type="button" id="cases-close">关闭</button></div>
+      <div class="row picker-controls">
+        <span id="case-workspace">当前工作区</span>
+        <button type="button" id="case-refresh">刷新目录</button>
+      </div>
+      <label for="case-filter" class="sr-only">筛选记录</label>
+      <input id="case-filter" type="search" placeholder="筛选编号、访视、条件或格式" spellcheck="false">
+      <p class="note" id="case-count"></p>
+      <div class="table-scroll" id="case-list"></div>
+      <p class="error" id="case-error" role="alert" hidden></p>
+      <p class="note" id="case-copy-status" role="status"></p>
+      <div class="picker-footer"><span id="case-selected">全部记录</span><div class="row"><button id="all-records" type="button">使用全部可用记录</button><button id="copy-records" type="button" disabled>复制到 EEGAGENT</button><button class="primary" id="apply-selection" type="submit">应用范围</button></div></div>
+    </form>
+  </dialog>
+  <dialog id="workspace-dialog" aria-labelledby="workspace-title">
+    <form id="workspace-form">
+      <div class="section-title"><h2 id="workspace-title">本对话工作区</h2><button type="button" id="close-workspace">关闭</button></div>
+      <p class="note">原始文件只读。报告、分析结果和选定的原始记录副本写入目录下的 EEGAGENT。切换目录会清除当前数据范围和待确认计划。</p>
+      <div class="settings-fields">
+        <label for="workspace-choice">工作区</label><select id="workspace-choice"></select>
+        <div id="workspace-new" hidden>
+          <label for="workspace-directory">本地数据目录</label><input id="workspace-directory" placeholder="例如 F:\EEG\Public Data" spellcheck="false">
+          <label for="workspace-name">工作区名称（可选）</label><input id="workspace-name" maxlength="65" spellcheck="false">
+        </div>
+        <p id="workspace-path" class="note"></p>
+      </div>
+      <p id="workspace-error" class="error" role="alert" hidden></p>
+      <div class="picker-footer"><button id="workspace-open" class="primary" type="submit">绑定到此对话</button></div>
+    </form>
+  </dialog>
+  <dialog id="skills-dialog" aria-labelledby="skills-title">
+    <div class="section-title"><h2 id="skills-title">技能</h2><button type="button" id="close-skills">关闭</button></div>
+    <div id="skills-list"></div>
+    <p id="skills-error" class="error" role="alert" hidden></p>
+  </dialog>
+  <dialog id="model-settings" aria-labelledby="settings-title">
+    <div class="section-title"><h2 id="settings-title">设置</h2><button type="button" id="settings-close">关闭</button></div>
+    <div class="row settings-tabs" aria-label="设置分类">
+      <button type="button" id="settings-model-tab" aria-pressed="true">模型</button>
+      <button type="button" id="settings-analysis-tab" aria-pressed="false">本对话分析</button>
+    </div>
+    <form id="model-form" autocomplete="off">
+      <p class="note" id="model-scope-note">模型处理经本地提取的任务意图。病例信息、事件、波形、计算和报告留在本机。</p>
+      <div class="settings-fields">
+        <label class="settings-enable"><input id="model-enabled" type="checkbox"> 使用模型理解指令和规划</label>
+        <label for="model-url">API 地址</label>
+        <div class="settings-control"><input id="model-url" type="url" maxlength="700" spellcheck="false"><button id="qwen-preset" type="button">本地 Qwen</button><button id="baidu-preset" type="button">百度千帆</button></div>
+        <label for="model-key">API Key</label>
+        <div class="settings-control"><input id="model-key" type="password" maxlength="4096" autocomplete="new-password" spellcheck="false"><button id="clear-model-key" type="button">清除临时 Key</button></div>
+        <p id="model-key-state" class="note"></p>
+        <label for="model-id">模型 ID</label>
+        <div class="settings-control"><input id="model-id" list="model-options" maxlength="160" spellcheck="false"><datalist id="model-options"></datalist><button id="discover-models" type="button">获取模型列表</button></div>
+        <label for="model-choice" id="model-choice-label" hidden>可用模型</label>
+        <select id="model-choice" hidden></select>
+      </div>
+      <p id="model-error" class="error" role="alert" hidden></p>
+      <div class="picker-footer"><output id="model-status" role="status"></output><button id="save-model" class="primary" type="submit">保存设置</button></div>
+    </form>
+    <form id="analysis-settings-form" hidden>
+      <p class="note">用于本对话后续生成的分析计划。保存后需要重新确认尚未执行的计划。</p>
+      <details id="protocol-settings">
+        <summary>协议与切窗</summary>
+        <div class="fields">
+          <label>切窗模式<select id="mode"><option value="">由指令选择</option><option value="event_locked">事件对齐</option><option value="interval">起止事件区间</option><option value="sliding">连续滑窗</option><option value="resting">静息态分段</option></select></label>
+          <label>最低有效试次<input id="min-trials" type="number" value="3" min="1" max="10000"></label>
+          <div class="fields subfields" id="event-fields" hidden>
+            <label>对齐点<select id="alignment"><option value="custom">指定事件标签</option><option value="stimulus_onset">刺激出现</option><option value="button_response">按键反应</option><option value="movement_end">动作结束</option><option value="bci_last_detection">BCI 末次检测</option></select></label>
+            <label>事件标签<input id="event-label" type="text" list="event-labels" placeholder="多个标签以逗号分隔"></label>
+            <label>分析窗（秒）<input id="analysis-window" value="0, 2"></label>
+            <label>基准窗（秒）<input id="baseline-window" placeholder="例如 -0.5, 0"></label>
+          </div>
+          <div class="fields subfields" id="interval-fields" hidden>
+            <label>起点事件<input id="start-event" list="event-labels"></label>
+            <label>终点事件<input id="end-event" list="event-labels"></label>
+          </div>
+          <div class="fields subfields" id="window-fields" hidden>
+            <label>窗长（秒）<input id="window-seconds" type="number" min="0.1" step="any" value="4"></label>
+            <label id="step-wrap">步长（秒）<input id="step-seconds" type="number" min="0.1" step="any" value="4"></label>
+            <label id="rest-wrap" hidden>静息条件<select id="rest-condition"><option value="unspecified">沿用记录标签</option><option value="eyes_open">睁眼</option><option value="eyes_closed">闭眼</option></select></label>
+          </div>
+          <datalist id="event-labels"></datalist>
+        </div>
+      </details>
+
+      <details>
+        <summary>预处理与质控规则</summary>
+        <div class="fields">
+          <label>带通（Hz，可选）<input id="bandpass" placeholder="例如 1, 45"></label>
+          <label>陷波（Hz，可选）<input id="notch" type="number" min="1" step="any" value="50"></label>
+          <label>参考方式<select id="reference"><option value="keep">沿用源记录</option><option value="car">平均参考 CAR</option><option value="mastoid">双侧乳突</option></select></label>
+          <label id="mastoids-wrap" hidden>双侧乳突<input id="mastoids" value="M1, M2"></label>
+          <label>坏道处理<select id="bad-policy"><option value="drop">排除</option><option value="interpolate">有坐标时空间插值</option></select></label>
+          <label>平直标准差（µV）<input id="flat" type="number" min="0" step="any" value="0.1"></label>
+          <label>工频峰与邻带比<input id="line-ratio" type="number" step="any" min="0.1" value="12"></label>
+          <label>EEG 峰峰阈值（µV）<input id="artifact" type="number" step="any" min="1" value="150"></label>
+          <label>EOG 峰峰阈值（µV）<input id="eog-artifact" type="number" step="any" min="1" value="150"></label>
+        </div>
+        <div class="row"><button type="button" id="export-rules">导出当前质控规则</button><label class="file-control">导入质控规则<input id="qc-file" type="file" accept=".json,application/json"></label></div>
+      </details>
+
+      <details>
+        <summary>指标与统计</summary>
+        <fieldset class="feature-list">
+          <legend>指标（留空时使用指令路由）</legend>
+          <label><input type="checkbox" name="feature" value="compute_psd">PSD 与频段功率</label>
+          <label><input type="checkbox" name="feature" value="compute_erp">ERP</label>
+          <label><input type="checkbox" name="feature" value="compute_timefreq_erd_ers">ERD/ERS</label>
+          <label><input type="checkbox" name="feature" value="compute_connectivity">功能连接</label>
+          <label><input type="checkbox" name="feature" value="compute_lateralization">空间侧化</label>
+        </fieldset>
+        <div class="fields">
+          <label>分析通道<input id="channels" placeholder="例如 C3, C4"></label>
+          <label>时频方法<select id="tf-method"><option value="stft">STFT</option><option value="morlet">Morlet</option></select></label>
+          <label>连接指标<select id="connectivity"><option value="coherence">Coherence</option><option value="plv">PLV</option><option value="wpli">wPLI</option></select></label>
+          <label>侧化指标<select id="lateralization"><option value="bsi">BSI</option><option value="li">LI</option></select></label>
+          <label>比较设计<select id="stats-design"><option value="">由指令选择</option><option value="within_condition">被试内条件比较</option><option value="paired_visit">访视前后配对</option><option value="between_group">组间比较</option></select></label>
+          <div class="fields subfields" id="stats-fields" hidden>
+            <label>比较 A<input id="level-a" value="pre" list="comparison-levels"></label>
+            <label>比较 B<input id="level-b" value="post" list="comparison-levels"></label>
+            <datalist id="comparison-levels"></datalist>
+            <label>统计指标<select id="stat-feature"><option value="compute_psd">相对频段功率</option><option value="compute_erp">ERP 波幅</option><option value="compute_timefreq_erd_ers">ERD/ERS</option><option value="compute_connectivity">功能连接</option><option value="compute_lateralization">空间侧化</option></select></label>
+            <label>统计频段<select id="stat-band"><option>Delta</option><option>Theta</option><option selected>Alpha</option><option>Beta</option><option>Low-Gamma</option></select></label>
+          </div>
+        </div>
+      </details>
+
+      <details>
+        <summary>配置 JSON · 复用完整流程</summary>
+        <div class="fields subfields">
+                <label class="wide"><input type="checkbox" id="use-json">保存时使用下方 JSON 配置</label>
+          <textarea id="pipeline-json" class="wide" rows="7" aria-label="分析配置 JSON" spellcheck="false" placeholder="可贴入 PipelineConfig 对象，或上传已导出的配置。"></textarea>
+          <label class="file-control">导入流程配置<input id="config-file" type="file" accept=".json,application/json"></label>
+          <button type="button" id="current-config">查看当前参数 JSON</button>
+        </div>
+      </details>
+      <div class="picker-footer">
+        <label><input type="checkbox" id="fallback">工具条件不足时评估替代指标</label>
+        <div class="row"><button type="button" id="analysis-reset">恢复默认值</button><button id="save-analysis" class="primary" type="submit">保存分析参数</button></div>
+      </div>
+      <p id="analysis-error" class="error" role="alert" hidden></p>
+    </form>
+  </dialog>
+</body>
+</html>

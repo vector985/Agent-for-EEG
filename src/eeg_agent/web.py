@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import numpy as np
-from flask import Flask, abort, jsonify, request, send_file
+from flask import Flask, abort, jsonify, redirect, request, send_file
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .cli import constraints_for, execute, make_config
@@ -37,6 +37,14 @@ ASSET_MIME = {
     "demo-agent.js": "text/javascript",
     "provider.js": "text/javascript",
     "provider-worker.js": "text/javascript",
+    "clinical.js": "text/javascript",
+    "clinical.css": "text/css",
+    "clinical-chat.js": "text/javascript",
+    "analysis-settings.js": "text/javascript",
+    "clinical-chat.css": "text/css",
+    "cuhksz-mark.svg": "image/svg+xml",
+    "cuhksz-crest.png": "image/png",
+    "cuhksz-medicine.png": "image/png",
 }
 EXPORT_MIME = {".png": "image/png", ".csv": "text/csv"}
 
@@ -235,7 +243,7 @@ def visualization(run):
     return result
 
 
-def create_app(run_root):
+def create_app(run_root, dataset_root=None, planner=None, *, planner_env=None, extra_workspaces=(), offline=False):
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD
     app.json.ensure_ascii = False
@@ -244,6 +252,12 @@ def create_app(run_root):
     transports = {}
     active_runs = set()
     active_lock = Lock()
+    if dataset_root is not None:
+        from .clinical.api import create_blueprint
+
+        app.register_blueprint(
+            create_blueprint(dataset_root, workspace / "clinical", planner, planner_env=planner_env, extra_workspaces=extra_workspaces, offline=offline)
+        )
 
     @app.before_request
     def local_origin():
@@ -256,9 +270,12 @@ def create_app(run_root):
     @app.after_request
     def response_headers(response):
         origins = MODEL_ORIGINS
+        if offline or (dataset_root is not None and (request.endpoint in {"index", "workbench"} or request.blueprint == "clinical")):
+            origins = []
         custom_origin = request.args.get("model-origin", "")
         if (
-            request.endpoint == "asset"
+            not offline
+            and request.endpoint == "asset"
             and request.view_args.get("filename") == "provider-worker.js"
             and ORIGIN_PATTERN.fullmatch(custom_origin)
         ):
@@ -320,6 +337,18 @@ def create_app(run_root):
 
     @app.get("/")
     def index():
+        if dataset_root is not None:
+            return send_file(ASSETS / "clinical-chat.html", mimetype="text/html")
+        return send_file(ASSETS / "index.html", mimetype="text/html")
+
+    @app.get("/workbench")
+    def workbench():
+        if dataset_root is None:
+            abort(404)
+        return redirect("/?settings=analysis")
+
+    @app.get("/classic")
+    def classic():
         return send_file(ASSETS / "index.html", mimetype="text/html")
 
     @app.get("/assets/<filename>")
@@ -330,6 +359,8 @@ def create_app(run_root):
 
     @app.get("/api/providers")
     def model_providers():
+        if offline:
+            return jsonify({})
         return jsonify(
             {
                 name: {"url": f"{url}/chat/completions", "model": model}
@@ -343,6 +374,8 @@ def create_app(run_root):
             return jsonify(error="请求仅接受分析参数和脑电文件。"), 400
         try:
             options = Options.model_validate_json(request.form["options"])
+            if offline and options.mode == "agent":
+                return jsonify(error="离线模型请从对话工作台调用。"), 403
             config = options.configuration()
         except ValidationError:
             return jsonify(error="分析参数格式有误，请检查表单。"), 400
@@ -381,16 +414,15 @@ def create_app(run_root):
     @app.get("/api/runs/<uuid:run_id>")
     def status(run_id):
         run = existing_run(run_id)
-        summary = run_summary(run)
-        if (
-            summary["state"] in {"pending", "running"}
-            and str(run_id) not in active_runs
-        ):
+        with active_lock:
             summary = run_summary(run)
-            if summary["state"] in {"pending", "running"}:
+            active = str(run_id) in active_runs
+            transport = transports.get(str(run_id))
+            if active and summary["state"] not in {"pending", "running"}:
+                summary["state"] = "running"
+            elif not active and summary["state"] in {"pending", "running"}:
                 summary["state"] = "interrupted"
                 summary["error"] = {"message": "本地服务曾中断，可从检查点继续分析。"}
-        transport = transports.get(str(run_id))
         if transport and summary["state"] == "running":
             summary["request"] = transport.pending
         return jsonify(summary)
@@ -398,6 +430,8 @@ def create_app(run_root):
     @app.post("/api/runs/<uuid:run_id>/resume")
     def resume(run_id):
         run = existing_run(run_id)
+        if offline and run.config["web_mode"] == "agent":
+            return jsonify(error="离线模型请从对话工作台调用。"), 403
         if not enqueue(run, resuming=True):
             return jsonify(error="此次分析正在运行或已结束。"), 409
         return jsonify(id=str(run_id)), 202
@@ -455,15 +489,29 @@ def create_app(run_root):
 
 
 def main(argv=None):
+    from .clinical.ingest import DEFAULT_DATASET
+    from .clinical.model_planner import ENV_PATH
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--run-dir", type=Path, default=Path("runs/web"))
+    parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
+    parser.add_argument("--planner-url", help="Optional loopback OpenAI-compatible API base")
+    parser.add_argument("--planner-model", help="Model ID for optional local planning")
+    parser.add_argument("--planner-env", type=Path, default=ENV_PATH, help="Local .env containing baidu_api_key")
+    parser.add_argument("--offline", action="store_true", help="Only allow a loopback model endpoint")
     args = parser.parse_args(argv)
     if any(not (ASSETS / filename).is_file() for filename in ASSET_MIME):
         parser.error(
             "Run npm run build from the project root before starting the workbench"
         )
-    create_app(args.run_dir).run(host="127.0.0.1", port=args.port, debug=False)
+    if bool(args.planner_url) != bool(args.planner_model):
+        parser.error("--planner-url and --planner-model must be provided together")
+    planner = (args.planner_url, args.planner_model) if args.planner_url else None
+    create_app(
+        args.run_dir, args.dataset, planner, planner_env=args.planner_env, offline=args.offline,
+        extra_workspaces=(("eeg-public", "F 盘公开 EEG", Path("F:/EEG/Public Data")),),
+    ).run(host="127.0.0.1", port=args.port, debug=False)
 
 
 if __name__ == "__main__":

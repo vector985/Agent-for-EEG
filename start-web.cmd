@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-python -c "import flask, numpy, scipy, mne, matplotlib, pydantic, pyedflib, filelock, dotenv" >nul 2>&1
+python -c "import flask, numpy, scipy, mne, matplotlib, pydantic, pyedflib, filelock, dotenv, openpyxl" >nul 2>&1
 if errorlevel 1 (
     echo Install Python dependencies first: python -m pip install -e ".[web]"
     pause
