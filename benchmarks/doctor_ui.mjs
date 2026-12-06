@@ -76,6 +76,32 @@ const { chromium } = require(process.env.AGENT4EEG_PLAYWRIGHT_PATH || "playwrigh
       await page.locator("#copy-records").click();
       await page.locator("#case-copy-status").getByText(/1 个文件已复制/).waitFor();
     });
+    await run("按筛选结果限定分析记录",async page=>{
+      await fresh(page);
+      await attach(page);
+      await page.locator("#patient-records").click();
+      await page.locator("#case-list input").first().waitFor();
+      await page.locator("#case-filter").fill("治疗前");
+      await page.locator("#matched-records").click();
+      assert.equal(await page.locator("#case-selected").innerText(),"已选 1 份");
+      await page.locator("#apply-selection").click();
+      await page.locator("#case-picker").waitFor({state:"hidden"});
+      const current=await state(page);
+      assert.deepEqual(current.record_ids,["demo-D05-pre"]);
+      assert.deepEqual(current.patient_ids,["D05"]);
+    });
+    await run("未绑定时给出工作区入口",async page=>{
+      await fresh(page,false);
+      await send(page,"查看患者记录");
+      await page.locator(".message").last().getByRole("button",{name:"选择工作区",exact:true}).click();
+      await page.locator("#workspace-choice").selectOption("demo");
+      await page.locator("#workspace-open").click();
+      await page.locator("#patient-list input").first().waitFor();
+      await send(page,"我当前用了哪个工作区？");
+      const current=await state(page);
+      assert.equal(current.messages.at(-1).skill,"workspace");
+      assert.match(current.messages.at(-1).text,/当前对话已绑定/);
+    });
     await run("原样应用范围后仍保留患者边界",async page=>{
       await fresh(page);
       await attach(page);
@@ -103,6 +129,11 @@ const { chromium } = require(process.env.AGENT4EEG_PLAYWRIGHT_PATH || "playwrigh
       assert.equal(next.pane,"report");
       await page.locator("#inspector").waitFor();
       await page.locator("#report-preview h3").first().waitFor();
+      await send(page,"看一下之前的图表");
+      await page.locator("#plot").waitFor();
+      assert.equal((await state(page)).messages.at(-1).run_id,current.last_run_id);
+      await send(page,"上一轮有哪些坏道？");
+      assert.ok((await state(page)).messages.at(-1).facts.some(fact=>fact.label==="坏道明细"));
     });
     await run("ERP 补参、计划确认和图表",async page=>{
       await fresh(page);
@@ -130,6 +161,55 @@ const { chromium } = require(process.env.AGENT4EEG_PLAYWRIGHT_PATH || "playwrigh
       assert.ok(current.last_run_id);
       assert.deepEqual(current.config.protocol.event_labels,["left-task"]);
       assert.deepEqual(current.config.protocol.baseline_window,[-0.5,0]);
+      await send(page,"用连续滑窗计算同一份记录的 C3 Alpha 频段功率");
+      const sliding=(await state(page)).draft.config.protocol;
+      assert.equal(sliding.mode,"sliding");
+      assert.deepEqual(sliding.event_labels,[]);
+    });
+    await run("缩小时段并修正超范围计划",async page=>{
+      await fresh(page);
+      await attach(page);
+      await send(page,"计算 D05 治疗前前 8 秒 C3 Alpha 频段功率");
+      let current=await state(page);
+      assert.deepEqual(current.draft.config.protocol.recording_window_s,[0,8]);
+      await send(page,"计算 D05 治疗前 2 到 80 秒 C3 Alpha 频段功率");
+      await page.getByRole("button",{name:"填写记录时段"}).waitFor();
+      await send(page,"改成 2 到 10 秒");
+      current=await state(page);
+      assert.deepEqual(current.draft.config.protocol.recording_window_s,[2,10]);
+      assert.deepEqual(current.draft.blockers,[]);
+    });
+    await run("消息完成后断线，重试沿用请求编号",async page=>{
+      await fresh(page);
+      const turns=[];
+      let dropCheck=false;
+      await page.route("**/api/clinical/conversations/**",async route=>{
+        const request=route.request();
+        if (new URL(request.url()).pathname.endsWith("/messages")) {
+          turns.push(request.postDataJSON().turn_id);
+          if (turns.length===1) {
+            await route.fetch();
+            dropCheck=true;
+            await route.abort();
+            return;
+          }
+        }
+        if (dropCheck && request.method()==="GET") {
+          dropCheck=false;
+          await route.abort();
+        } else await route.continue();
+      });
+      const question="盘点当前患者的记录";
+      await page.locator("#prompt").fill(question);
+      await page.locator("#prompt").press("Enter");
+      await page.locator("#chat-error").waitFor();
+      assert.equal(await page.locator("#prompt").inputValue(),question);
+      await page.locator("#prompt").press("Enter");
+      await page.waitForFunction(()=>!document.getElementById("send").disabled);
+      assert.equal(turns.length,2);
+      assert.equal(turns[0],turns[1]);
+      assert.ok(await page.locator("#chat-error").isHidden());
+      assert.equal((await state(page)).messages.filter(m=>m.kind==="user" && m.text===question).length,1);
     });
     await run("缩窄界面后保留结果和继续输入",async page=>{
       await fresh(page);

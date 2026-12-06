@@ -25,7 +25,7 @@ from eeg_agent.clinical.features import (
     compute_erp,
     compute_timefreq_erd_ers,
 )
-from eeg_agent.clinical.ingest import ingest_recording, record_version, scan_catalog
+from eeg_agent.clinical.ingest import EEGEvent, ingest_recording, record_version, scan_catalog
 from eeg_agent.clinical.pipeline import execute_pipeline
 from eeg_agent.clinical.protocol import epoch_recording, unique_samples
 from eeg_agent.clinical.qc import audit_epochs, preprocess
@@ -132,6 +132,11 @@ class ClinicalWorkbench(unittest.TestCase):
         data[self.first.channels.index("C4")] = 0
         eeg = replace(self.first, data_uv=data)
         dropped, audit = preprocess(eeg, QCConfig(reference="mastoid"))
+        quality = {row["channel"]: row for row in audit["raw_signal_quality"]}
+        self.assertEqual(quality["C4"], {"channel": "C4", "rms_uv": 0.0,
+                                        "flat_ratio": 1.0, "extrema_ratio": 1.0})
+        raw = data[eeg.channels.index("C3")]
+        self.assertAlmostEqual(quality["C3"]["rms_uv"], np.sqrt(np.mean(raw ** 2)))
         self.assertNotIn("C4", dropped.channels)
         self.assertIn("C4", [entry["channel"] for entry in audit["channel_actions"]])
         self.assertIn("M1 / M2", dropped.reference)
@@ -140,6 +145,34 @@ class ClinicalWorkbench(unittest.TestCase):
         )
         self.assertIn("C4", cleaned.channels)
         self.assertEqual(log["interpolated_channels"], 1)
+
+    def test_targeted_artifact_qc_preserves_broad_and_eog_vetoes(self):
+        config = QCConfig(notch_hz=None)
+        prepared, meta = preprocess(self.first, config)
+        signal = np.zeros_like(prepared.data_uv)
+        plan = epoch_recording(prepared, ProtocolConfig(mode="sliding"))
+        first, second, third, fourth = plan.segments[:4]
+        c3 = prepared.channels.index("C3")
+        off_target = next(i for i, kind in enumerate(prepared.channel_types) if kind == "eeg" and i != c3)
+        eeg_indices = [i for i, kind in enumerate(prepared.channel_types) if kind == "eeg"]
+        eog = prepared.channel_types.index("eog")
+        signal[off_target, first.bounds[0]] = 300
+        signal[c3, second.bounds[0]] = 160
+        signal[[i for i in eeg_indices if i != c3][: (len(eeg_indices)+1)//2], third.bounds[0]] = 170
+        signal[eog, fourth.bounds[0]] = 170
+        prepared = replace(prepared, data_uv=signal)
+        _, strict = audit_epochs(
+            prepared, plan, config.model_copy(update={"artifact_scope":"all_eeg"}), meta, analysis_channels=["C3"],
+        )
+        kept, scoped = audit_epochs(prepared, plan, config, meta, analysis_channels=["C3"])
+        self.assertEqual(scoped["retained_trials"], strict["retained_trials"] + 1)
+        self.assertIn(first, kept)
+        excluded = {row["trial"]: row["reason"] for row in scoped["trial_exclusions"]}
+        self.assertIn("C3", excluded[second.id])
+        self.assertIn("广泛污染", excluded[third.id])
+        self.assertIn("眼电伪迹", excluded[fourth.id])
+        self.assertEqual(scoped["artifact_audit"]["tested_eeg_channels"], ["C3"])
+        self.assertEqual(scoped["artifact_audit"]["retained_with_off_target_artifact"][0]["trial"], first.id)
 
     def test_line_noise_uses_the_residual_and_preserves_excluded_raw_waveforms(self):
         samples = np.arange(self.first.data_uv.shape[1]) / self.first.sfreq
@@ -195,7 +228,11 @@ class ClinicalWorkbench(unittest.TestCase):
             prepared, epoch_recording(self.first, config), QCConfig(), audit
         )
         pipeline = PipelineConfig()
-        erp = compute_erp(prepared, retained, config, pipeline.erp)
+        erp = compute_erp(prepared, retained, config, pipeline.erp.model_copy(update={"channels": ["C3", "C4"]}))
+        traces, spatial = erp["charts"][:2]
+        expected = np.sqrt(np.mean(np.square([s["values"] for s in traces["series"]]), axis=0))
+        np.testing.assert_allclose(spatial["series"][0]["values"], expected)
+        self.assertEqual(spatial["x"], traces["x"])
         self.assertTrue(any(row["metric"] == "peak_latency_ms" for row in erp["rows"]))
         for method in ("stft", "morlet"):
             tf = compute_timefreq_erd_ers(
@@ -240,6 +277,8 @@ class ClinicalWorkbench(unittest.TestCase):
                             "value": 0.1 * i + 0.02 * j * (i + 1),
                             "recording_id": f"{i}-{j}-{repeat}",
                             "protocol_mode": "sliding",
+                            "reference": "合成参考",
+                            "acq_date": ("2025-01-01", "2025-01-10")[j],
                         }
                     )
         for design, levels, count in (
@@ -247,10 +286,12 @@ class ClinicalWorkbench(unittest.TestCase):
             ("paired_visit", ("pre", "post"), 6),
             ("between_group", ("a", "b"), 3),
         ):
+            observations = rows if design == "within_condition" else [
+                {**row, "condition": "同一采集条件"} for row in rows]
             result = clinical_statistics(
-                rows,
+                observations,
                 StatsConfig(design=design, levels=levels, channels=["C3"]),
-                subjects,
+                observations,
             )
             self.assertEqual(result["effective_counts"], dict.fromkeys(levels, count))
             self.assertIsNotNone(result["difference_ci95"])
@@ -262,6 +303,37 @@ class ClinicalWorkbench(unittest.TestCase):
         )
         self.assertEqual(one["effective_subjects"], 0)
         self.assertIsNone(one["p_value"])
+
+    def test_coincident_event_aliases_do_not_inflate_erp(self):
+        markers = tuple(EEGEvent(4, 0, label, "sidecar", "握拳") for label in ("A", "B", "C"))
+        eeg = replace(self.first, events=markers)
+        protocol = ProtocolConfig(mode="event_locked", event_labels=["A", "B", "C"], baseline_window=(-0.5, 0))
+        plan = epoch_recording(eeg, protocol)
+        self.assertEqual(len(plan.segments), 1)
+        with self.assertRaisesRegex(ClinicalError, "不足 3"):
+            compute_erp(eeg, plan.segments, protocol, PipelineConfig().erp)
+        conflict = replace(eeg, events=(*markers[:2], replace(markers[2], condition="松手")))
+        rejected = epoch_recording(conflict, protocol)
+        self.assertFalse(rejected.segments)
+        self.assertIn("不同实验条件", rejected.rejected[0]["reason"])
+
+    def test_paired_statistics_requires_comparable_reference_condition_and_dates(self):
+        records = [
+            {"subject_id": "S01", "session_id": visit, "acq_date": day, "recording_id": visit,
+             "reference": "CAR", "condition": "闭眼", "feature": "compute_psd", "metric": "relative_power",
+             "band": "Alpha", "unit": "ratio", "channel": "C3", "value": value, "protocol_mode": "sliding"}
+            for visit, day, value in (("pre", "2025-05-30", .15), ("post", "2025-06-19", .65))
+        ]
+        config = StatsConfig(design="paired_visit", levels=("pre", "post"), channels=["C3"])
+        self.assertEqual(clinical_statistics(records, config, records)["effective_subjects"], 1)
+        for changes in ({"reference": "双乳突"}, {"condition": "抓握"}, {"reference": "未标注（源记录）"},
+                        {"acq_date": None}, {"acq_date": "2025-05-29"}):
+            with self.subTest(changes=changes):
+                modified = [records[0], {**records[1], **changes}]
+                result = clinical_statistics(modified, config, modified)
+                self.assertEqual(result["effective_subjects"], 0)
+                self.assertIsNone(result["mean_difference"])
+                self.assertTrue(result["excluded_subjects"])
 
     def test_fallback_trace_and_local_schema_api(self):
         local = self.root / "run-fallback"
@@ -317,6 +389,16 @@ class ClinicalWorkbench(unittest.TestCase):
                 self.assertIn(
                     "compute_psd", payload.get_json()["records"][0]["features"]
                 )
+            from io import BytesIO
+
+            from docx import Document
+
+            with client.get(url + "/files/report.docx") as report:
+                self.assertEqual(report.status_code, 200)
+                self.assertEqual(report.mimetype, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+                word = Document(BytesIO(report.data))
+                self.assertIn("待审核", word.paragraphs[1].text)
+                self.assertTrue(word.tables)
 
     def test_pipeline_multiband_export_and_no_waveform_in_trace(self):
         folder = self.root / "paired-report"

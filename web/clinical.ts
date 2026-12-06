@@ -8,8 +8,12 @@ type Feature = { rows: { condition: string; channel: string; metric: string; ban
 type Audit = { raw_channels: number; retained_channels: number; interpolated_channels: number; raw_duration_s: number;
   retained_duration_s: number; raw_trials: number; retained_trials: number; min_valid_trials: number; reference: string;
   warnings: string[]; channel_actions: {channel: string; action: string; reason: string}[];
+  raw_signal_quality?: {channel:string; rms_uv:number|null; flat_ratio:number|null; extrema_ratio:number|null}[];
   line_noise?: {frequency_hz:number; threshold:number|null; notch_applied:boolean;
     channels: {channel:string; flagged:boolean; before_ratio:number; residual_ratio:number|null}[]};
+  artifact_audit?: {scope:"analysis_channels"|"all_eeg"; tested_eeg_channels:string[]; eog_channels:string[];
+    threshold_uv:number|null; widespread_fraction:number|null;
+    retained_with_off_target_artifact:{trial:number;start_s:number;end_s:number;channels:{channel:string;peak_to_peak_uv:number}[]}[]};
   trial_exclusions: {trial: number; label?: string; condition?: string; reason: string; start_s?:number; end_s?:number; refinement?: {
     channel: string; start_s: number; end_s: number; peak_to_peak_uv: number; over_threshold: boolean;
   }}[] };
@@ -23,13 +27,13 @@ type Stats = { comparison: [string,string]; effective_counts: Record<string,numb
   effect_value: number|null; effect_ci95: number[]|null; mean_difference: number|null; difference_ci95: number[]|null;
   p_value: number|null; p_adjusted?: number; multiplicity?: string; chart?: string; warning: string|null; aggregation: string; channels: string[];
   excluded_subjects: {subject_id: string; reason: string}[]; excluded_recordings: {subject_id: string; level: string; reason: string}[] };
-export type Output = { records: Case[]; trace: Step[]; statistics?: Stats; other_statistics?: Stats[]; notes: string[]; has_statistics_chart: boolean };
+export type Output = { records: Case[]; record_dates?: Record<string,string>; trace: Step[]; statistics?: Stats; other_statistics?: Stats[]; notes: string[]; has_statistics_chart: boolean };
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const v = (id:string) => get<HTMLSelectElement>(id).value;
 const toggle = (id: string, hidden: boolean) => { get(id).hidden = hidden; };
 const text = (id: string, value: string) => { get(id).textContent = value; };
 const url = "/api/clinical";
-const visits: Record<string,string> = { pre: "治疗前", post: "治疗后" };
+const visits: Record<string,string> = { pre: "治疗前", post: "治疗后", baseline:"基线", followup:"随访", admission:"入院" };
 const toolNames: Record<string,string> = {
   compute_psd: "频段功率", compute_erp: "ERP", compute_timefreq_erd_ers: "ERD/ERS",
   compute_connectivity: "功能连接", compute_lateralization: "空间侧化", ingest_recording: "标准化接入",
@@ -97,7 +101,10 @@ function metrics(items: [string,string][]) {
   return container;
 }
 const identity = (record: Item) => record.subject_id || ("未登记 · " + record.id.slice(0, 5));
-const visit = (item: string|null) => item ? visits[item] || item : "未标注";
+const visit = (item: string|null, day?:string) => {
+  const tag = item && day && item.endsWith("-" + day) ? item.slice(0,-day.length-1) : item;
+  return tag ? visits[tag] || tag : "未标注";
+};
 function f(number: number|null|undefined, digits = 4) {
   if (number == null || !Number.isFinite(number)) return "未计算";
   if (number !== 0 && Math.abs(number) < 10 ** -digits) return number.toExponential(2);
@@ -184,9 +191,11 @@ function waveformViewer(row: Case, audit: Audit) {
   const box = element("section","","waveform-review");
   const controls = element("div","","filter-row waveform-controls");
   const channel = document.createElement("select");
+  channel.setAttribute("aria-label","波形导联");
   channel.append(...metadata.channels.map(label=>new Option(label,label)));
   channel.value = audit.line_noise?.channels.find(item=>item.flagged)?.channel || (metadata.channels.includes("C3") ? "C3" : metadata.channels[0]);
   const start = document.createElement("input");
+  start.setAttribute("aria-label","波形起点（秒）");
   start.type = "number";
   start.min = "0";
   start.max = String(Math.max(0,metadata.duration_s - 0.001));
@@ -268,6 +277,12 @@ function renderQC(row: Case) {
     if (primary && viewer) box.append(viewer.box);
     if (primary && !viewer) note(box,"本次结果没有波形预览，可重新运行分析生成。");
     for (const message of a.warnings) note(box,message,true);
+    if (a.raw_signal_quality?.length) {
+      const percent = (value:number|null) => value === null ? "—" : f(100 * value, 2) + "%";
+      box.append(disclosure("原始导联幅值与平直度", table(
+        ["导联","均方根（µV）","相邻变化 < 0.1 µV","处于观测极值的样本"],
+        a.raw_signal_quality.map(c=>[c.channel, f(c.rms_uv, 2), percent(c.flat_ratio), percent(c.extrema_ratio)]))));
+    }
     const line = a.line_noise;
     if (line?.channels.length) {
       const channelCount = line.channels.filter(c=>c.flagged).length;
@@ -279,6 +294,27 @@ function renderQC(row: Case) {
     }
     if (a.channel_actions.length) box.append(disclosure("坏道明细（" + a.channel_actions.length + "）",table(
       ["导联","处理","原因"],a.channel_actions.map((c) => [c.channel,c.action === "excluded" ? "排除" : "插值",c.reason]))));
+    const artifact = a.artifact_audit;
+    if (artifact) {
+      const threshold = artifact.threshold_uv == null ? "关闭" : artifact.threshold_uv + " µV";
+      note(box, artifact.scope === "analysis_channels"
+        ? `峰峰阈值 ${threshold}。分析导联 ${artifact.tested_eeg_channels.join("、")} 超阈，或至少一半有效 EEG 导联超阈时剔除。`
+        : `峰峰阈值 ${threshold}。任一有效 EEG 导联超阈时剔除。`);
+      if (!artifact.eog_channels.length) note(box,"本记录没有可独立核查的 EOG 导联。");
+      const other = artifact.retained_with_off_target_artifact;
+      if (other.length) box.append(disclosure(`保留但有非分析导联超阈（${other.length} 窗）`,table(
+        ["窗","超阈导联及峰峰值","波形定位"],other.map(row=>{
+          const channel = row.channels[0];
+          const time = `${f(row.start_s,2)}–${f(row.end_s,2)} s`;
+          const detail = row.channels.map(c=>`${c.channel} ${f(c.peak_to_peak_uv,1)} µV`).join("、");
+          if (!primary || !viewer) return [String(row.trial),detail,time];
+          const jump = document.createElement("button");
+          jump.type = "button";
+          jump.textContent = time;
+          jump.addEventListener("click",()=>viewer.inspect(row.start_s,detail,channel.channel));
+          return [String(row.trial),detail,jump];
+        }))));
+    }
     if (a.trial_exclusions.length) box.append(disclosure("试次排除明细（" + a.trial_exclusions.length + "）",table(
       ["试次","条件／标签","原因","波形定位"],a.trial_exclusions.map((r) => {
         const q = r.refinement;
@@ -377,13 +413,16 @@ function changeRecord(updateRecord = true) {
 }
 function showResult(data: Output) {
   output = data;
-  choices("result-record",data.records.map((r,i) => [identity(r) + " · " + visit(r.session_id),String(i)]));
-  const items = [["report.md","方法报告"],["pipeline-config.json","流程配置"],["results.json","结果 JSON"],["trace.json","执行轨迹"]];
+  choices("result-record",data.records.map((r,i) => [
+    [identity(r),data.record_dates?.[r.id],visit(r.session_id,data.record_dates?.[r.id]),r.id.slice(0,8)].filter(Boolean).join(" · "),
+    String(i),
+  ]));
+  const items = [["report.docx","下载 Word 报告"],["report.md","方法报告"],["pipeline-config.json","流程配置"],["results.json","结果 JSON"],["trace.json","执行轨迹"]];
   if (data.has_statistics_chart) items.push(["statistics.svg","统计图 SVG"]);
   get("downloads").replaceChildren(...items.map(([name,label]) => {
     const a = document.createElement("a");
     a.href = fileUrl(name);
-    a.download = name;
+    if (name !== "report.docx") a.download = name;
     a.textContent = label;
     return a;
   }));

@@ -6,7 +6,7 @@ const number = (id:string) => value(id) ? Number(value(id)) : null;
 const list = (id:string) => value(id).split(/[,，、]/).map(part=>part.trim()).filter(Boolean);
 const qcFields = {bandpass:"bandpass",notch_hz:"notch",reference:"reference",mastoids:"mastoids",
   bad_channel_policy:"bad-policy",flat_std_uv:"flat",line_noise_ratio:"line-ratio",
-  artifact_peak_to_peak_uv:"artifact",eog_peak_to_peak_uv:"eog-artifact"};
+  artifact_peak_to_peak_uv:"artifact",eog_peak_to_peak_uv:"eog-artifact",artifact_scope:"artifact-scope"};
 let base:Config = {};
 
 function set(id:string, item:unknown) {
@@ -31,6 +31,7 @@ function showFields() {
   field("stat-band").disabled = value("stat-feature")==="compute_erp";
 }
 function setQC(config:Config) {
+  set("artifact-scope",config.artifact_scope || "analysis_channels");
   for (const [key,id] of Object.entries(qcFields)) {
     if (Object.hasOwn(config,key)) set(id,config[key]);
   }
@@ -59,7 +60,8 @@ export function fillAnalysisSettings(config:Config) {
 function readQC() {
   return {bandpass:pair("bandpass",true), notch_hz:number("notch"), reference:value("reference"),
     mastoids:list("mastoids"), bad_channel_policy:value("bad-policy"), flat_std_uv:number("flat"),
-    line_noise_ratio:number("line-ratio"), artifact_peak_to_peak_uv:number("artifact"), eog_peak_to_peak_uv:number("eog-artifact")};
+    line_noise_ratio:number("line-ratio"), artifact_peak_to_peak_uv:number("artifact"), eog_peak_to_peak_uv:number("eog-artifact"),
+    artifact_scope:value("artifact-scope")};
 }
 export function readAnalysisSettings():Config {
   if (field("use-json").checked) return object(JSON.parse(value("pipeline-json")));

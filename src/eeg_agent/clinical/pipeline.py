@@ -2,6 +2,7 @@
 
 from math import isfinite
 from pathlib import Path
+from time import perf_counter
 
 from ..engine import VERSION, encode, write_atomic
 from .agent import route, utc_now
@@ -10,8 +11,10 @@ from .features import FEATURE_TOOLS
 from .ingest import ingest_metadata, ingest_recording
 from .protocol import EpochPlan, epoch_recording
 from .qc import audit_epochs, preprocess
+from .report_profiles import TITLES
 from .statistics import clinical_statistics, plot_statistics
 from .waveform import write_waveforms
+from .word_report import save_word_report, select_word_fields, word_filename
 from .workflow import review_summary, workflow_steps
 
 FEATURE_FIELDS = {
@@ -23,6 +26,11 @@ FEATURE_FIELDS = {
 }
 EVENT_FEATURES = {"compute_erp", "compute_timefreq_erd_ers"}
 FALLBACKS = ("compute_psd", "compute_connectivity", "compute_lateralization")
+
+
+class RunCancelled(Exception):
+    """Stop before opening another recording or publishing the final report."""
+
 DISPLAY = {
     "compute_psd": "频段功率",
     "compute_erp": "ERP",
@@ -134,7 +142,7 @@ def _run_features(
     return output, skipped
 
 
-def _fallback(eeg, config, names, segments, audit, trace):
+def _fallback(eeg, config, names, plan, channel_audit, trace):
     protocol = config.protocol
     if protocol.mode in {"event_locked", "interval"}:
         protocol = ProtocolConfig(
@@ -155,24 +163,42 @@ def _fallback(eeg, config, names, segments, audit, trace):
             min_valid_trials=config.protocol.min_valid_trials,
             recording_window_s=config.protocol.recording_window_s,
         )
-        segments, audit = audit_epochs(
-            eeg, epoch_recording(eeg, protocol), config.qc, audit
-        )
-        _trace_record(
-            trace,
-            "fallback_protocol",
-            "complete",
-            {
-                "protocol_config": protocol.model_dump(mode="json"),
-                "retained_trials": audit["retained_trials"],
-                "trial_exclusions": audit["trial_exclusions"],
-            },
-            eeg.record,
-        )
+        try:
+            plan = epoch_recording(eeg, protocol)
+        except ClinicalError as error:
+            plan = EpochPlan(protocol, [], [], [str(error)])
+    # Alternative estimates may include additional channels. Reassess them using
+    # the whole montage rather than inheriting windows cleared for a subset.
+    segments, audit = audit_epochs(eeg, plan, config.qc, channel_audit)
+    _trace_record(
+        trace,
+        "fallback_protocol",
+        "complete",
+        {
+            "protocol_config": protocol.model_dump(mode="json"),
+            "retained_trials": audit["retained_trials"],
+            "trial_exclusions": audit["trial_exclusions"],
+        },
+        eeg.record,
+    )
     features, skipped = _run_features(
         names, eeg, segments, protocol, config, audit, trace, alternate=True
     )
     return features, skipped, protocol, audit
+
+
+def _analysis_channels(eeg, config):
+    selected = set()
+    available = {name for name, kind in zip(eeg.channels, eeg.channel_types) if kind == "eeg"}
+    for tool in config.features:
+        params = _feature_config(config, tool)
+        if hasattr(params, "pairs"):
+            selected.update(channel for pair in params.pairs if set(pair) <= available for channel in pair)
+        elif params.channels:
+            selected.update(params.channels)
+        else:
+            return None
+    return selected
 
 
 def _analyze_record(eeg, config, trace, output):
@@ -220,7 +246,9 @@ def _analyze_record(eeg, config, trace, output):
             "snapshot": snapshot,
             "observations": [],
         }
-    segments, audit = audit_epochs(prepared, plan, config.qc, initial)
+    segments, audit = audit_epochs(
+        prepared, plan, config.qc, initial, analysis_channels=_analysis_channels(prepared, config),
+    )
     try:
         waveform = write_waveforms(
             output / f"waveform-{eeg.record.id}.npz", eeg, prepared
@@ -249,7 +277,7 @@ def _analyze_record(eeg, config, trace, output):
     if config.fallback and (event_blocked or (protocol_error and not features)):
         candidates = tuple(name for name in FALLBACKS if name not in features)
         completed, unavailable, alt_protocol, alt_audit = _fallback(
-            prepared, config, candidates, segments, audit, trace
+            prepared, config, candidates, plan, initial, trace
         )
         features.update(completed)
         decision = {
@@ -284,6 +312,7 @@ def _analyze_record(eeg, config, trace, output):
             "recording_id": eeg.record.id,
             "session_id": eeg.record.session_id,
             "group": eeg.record.group,
+            "reference": prepared.reference,
             "protocol_mode": result["protocol_mode"],
             "min_valid_met": result["qc_condition_counts"].get(row["condition"], 0)
             >= config.protocol.min_valid_trials,
@@ -350,8 +379,16 @@ def _process_record(item, config, emit, output, version):
 
 
 def execute_pipeline(
-    records, instruction, requested, output, trace=None, planner=None, *, approved=None
+    records, instruction, requested, output, trace=None, planner=None, *, approved=None,
+    report_planner=None, cancelled=lambda: False,
 ):
+    started = perf_counter()
+
+    def checkpoint():
+        if cancelled():
+            raise RunCancelled
+
+    checkpoint()
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     log = []
@@ -365,6 +402,7 @@ def execute_pipeline(
     if approved is None:
         metadata = []
         for item in records:
+            checkpoint()
             try:
                 metadata.append(ingest_metadata(item, requested.ingest))
             except ClinicalError as exc:
@@ -389,10 +427,12 @@ def execute_pipeline(
         },
     )
     versions = (approved or {}).get("versions", {})
-    result = [
-        _process_record(item, config, emit, output, versions.get(item.id))
-        for item in candidates
-    ] + refused
+    result = []
+    for item in candidates:
+        checkpoint()
+        result.append(_process_record(item, config, emit, output, versions.get(item.id)))
+    checkpoint()
+    result.extend(refused)
     snapshot = {
         "schema_version": 1,
         "generated_at": utc_now(),
@@ -415,10 +455,19 @@ def execute_pipeline(
             }
         )
     planned_statistics = []
+    pairing = (approved or {}).get("pairing")
     if config.statistics:
         planned_statistics = _analyze_stats(
-            config.statistics, result, records, output, notes, emit
+            config.statistics, result, records, output, notes, emit, pairing=pairing
         )
+    all_outputs = bool(result) and all(
+        item.get("qc") and (config.quality_only or set(config.features) <= item["features"].keys())
+        for item in result
+    )
+    comparison_ready = not config.statistics or (
+        len(planned_statistics) == 1 + len(config.statistics.extra_bands)
+        and all(item["effective_subjects"] > 0 for item in planned_statistics)
+    )
     for item in result:
         item.pop("observations", None)
     payload = {
@@ -431,21 +480,42 @@ def execute_pipeline(
         "config": snapshot,
         "notes": notes,
         "trace": log,
-        "state": "complete"
-        if any(item["features"] for item in result)
-        else "needs_review",
+        "pairing": pairing,
+        "state": "complete" if all_outputs and comparison_ready else "needs_review",
     }
     _write(output, "pipeline-config.json", snapshot)
     _write(output, "qc-rules.json", config.qc.model_dump(mode="json"))
+    payload["record_dates"] = {item.id: item.acq_date for item in records if item.acq_date}
+    checkpoint()
+    model_started = perf_counter()
+    payload["word_fields"] = select_word_fields(payload, report_planner)
+    payload["timing_ms"] = {
+        "analysis_and_statistics": round((model_started - started) * 1000),
+        "report_field_selection": round((perf_counter() - model_started) * 1000),
+    }
+    checkpoint()
+    payload["word_filename"] = word_filename(payload, output.name)
+    try:
+        save_word_report(output, payload, payload["record_dates"])
+    except OSError:
+        notes.append("Word 文件未保存，可从现有结果重新下载。")
+        _trace_record(emit, "report", "warning", {"artifact": "report.docx"})
+    else:
+        _trace_record(emit, "report", "complete", {
+            "artifact": payload["word_filename"], "wording_source": payload["word_fields"]["source"],
+            "template": payload["word_fields"]["template"],
+        })
     write_atomic(output / "report.md", _report(payload))
     _trace_record(emit, "report", "complete", {"artifact": "report.md"})
     _review(
         emit,
         "report",
         "complete" if payload["state"] == "complete" else "warning",
-        "已保存指标、质控依据与流程参数。"
+        "已保存预处理质控依据与流程参数。"
+        if config.quality_only and payload["state"] == "complete"
+        else "已保存指标、质控依据与流程参数。"
         if payload["state"] == "complete"
-        else "已保存质控依据，当前记录没有可汇报的指标。",
+        else "已保存可用结果与质控依据。请核对缺失指标、记录或比较条件。",
     )
     payload["workflow"] = review_summary(
         workflow_steps(config.model_dump(), DISPLAY), log, final=True
@@ -455,9 +525,13 @@ def execute_pipeline(
     return payload
 
 
-def _analyze_stats(settings, analyzed, records, output, notes, trace):
+def _analyze_stats(settings, analyzed, records, output, notes, trace, *, pairing=None):
     observations = [row for item in analyzed for row in item.get("observations", [])]
-    population = [record.public() for record in records]
+    population = [{**record.public(), "acq_date": record.acq_date} for record in records]
+    if pairing and settings.design == "paired_visit":
+        levels = pairing["levels_by_record"]
+        observations = [{**row, "session_id": levels[row["recording_id"]]} for row in observations]
+        population = [{**row, "session_id": levels[row["id"]]} for row in population]
     family = [settings.band, *settings.extra_bands]
     outcomes = []
     for band in family:
@@ -525,7 +599,7 @@ def _table_value(value):
 def _report(result):
     data = result["config"]
     purpose = data.get("conversation", {}).get("purpose")
-    title = {
+    title = TITLES.get(result.get("word_fields", {}).get("template")) or {
         "followup": "患者脑电随访复核报告",
         "research": "多患者脑电科研分析报告",
     }.get(purpose, "研究脑电分析报告")

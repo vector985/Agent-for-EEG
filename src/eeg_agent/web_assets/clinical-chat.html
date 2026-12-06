@@ -11,7 +11,7 @@
 </head>
 <body class="chat-app">
   <aside class="chat-sidebar" id="chat-sidebar" aria-label="对话导航">
-    <button class="new-chat" id="new-chat" type="button"><span aria-hidden="true">＋</span> 新对话</button>
+    <button class="new-chat" id="new-chat" type="button" disabled><span aria-hidden="true">＋</span> 新对话</button>
     <button class="workspace-entry" id="open-workspace" type="button">本对话工作区</button>
     <div class="history-heading"><label for="history-search" class="sr-only">搜索对话</label><input id="history-search" type="search" placeholder="搜索对话" spellcheck="false" autocomplete="off"></div>
     <nav id="history" aria-label="本地分析对话"></nav>
@@ -28,15 +28,20 @@
   <aside class="patient-sidebar" id="patient-sidebar" aria-labelledby="patients-title">
     <section class="patient-directory" aria-label="患者名单">
       <header class="patient-heading">
-        <div><h2 id="patients-title">患者</h2><span class="note" id="patient-count"></span></div>
-        <button id="patient-refresh" type="button" disabled>刷新</button>
+        <div><h2 id="patients-title">患者清单</h2><span class="note" id="patient-count"></span></div>
+        <div class="row">
+          <button id="patient-refresh" type="button" disabled>刷新</button>
+          <button id="close-patients" type="button">收起</button>
+        </div>
       </header>
+      <button id="patient-workspace" type="button">更改工作区</button>
       <label for="patient-search" class="sr-only">按姓名或编号搜索患者</label>
       <input id="patient-search" type="search" placeholder="姓名或编号" spellcheck="false" disabled>
       <ul id="patient-list" class="patient-list" aria-label="工作区患者"></ul>
       <div class="patient-actions">
         <span class="note" id="patient-selected" aria-live="polite"></span>
         <button id="patient-records" type="button" disabled>选择记录</button>
+        <button id="patient-inventory-report" type="button" disabled>导出资料统计</button>
         <button class="primary" id="patient-attach" type="button" disabled>加入对话</button>
         <p class="error" id="patient-error" role="alert" hidden></p>
       </div>
@@ -51,7 +56,6 @@
     <header class="chat-header">
       <div class="header-label"><button id="toggle-sidebar" class="toggle-sidebar" type="button" aria-controls="chat-sidebar" aria-expanded="true" aria-label="切换对话侧栏">☰</button><h1 id="conversation-title">新对话</h1></div>
       <div class="row chat-header-actions">
-        <button id="toggle-patients" type="button" aria-controls="patient-sidebar" aria-expanded="false">患者</button>
         <button id="last-results" type="button" aria-controls="inspector" hidden>查看结果</button>
       </div>
     </header>
@@ -69,7 +73,7 @@
         <label class="sr-only" for="prompt">分析指令或补充参数</label>
         <textarea id="prompt" rows="2" maxlength="4000" placeholder="问问数据、安排分析，或继续追问…" spellcheck="false"></textarea>
         <div class="composer-tools">
-          <div class="composer-controls"><button id="composer-model" type="button" title="打开模型设置">本地规则</button></div>
+          <div class="composer-controls"><button id="toggle-patients" type="button" aria-controls="patient-sidebar" aria-expanded="false">患者清单</button><button id="composer-model" type="button" title="打开模型设置">本地规则</button></div>
           <button class="primary" id="send" type="submit">发送</button>
         </div>
       </div>
@@ -127,12 +131,12 @@
         <button type="button" id="case-refresh">刷新目录</button>
       </div>
       <label for="case-filter" class="sr-only">筛选记录</label>
-      <input id="case-filter" type="search" placeholder="筛选编号、访视、条件或格式" spellcheck="false">
+      <input id="case-filter" type="search" placeholder="筛选日期、编号、访视或格式" spellcheck="false">
       <p class="note" id="case-count"></p>
       <div class="table-scroll" id="case-list"></div>
       <p class="error" id="case-error" role="alert" hidden></p>
       <p class="note" id="case-copy-status" role="status"></p>
-      <div class="picker-footer"><span id="case-selected">全部记录</span><div class="row"><button id="all-records" type="button">使用全部可用记录</button><button id="copy-records" type="button" disabled>复制到 EEGAGENT</button><button class="primary" id="apply-selection" type="submit">应用范围</button></div></div>
+      <div class="picker-footer"><span id="case-selected">全部记录</span><div class="row"><button id="matched-records" type="button" disabled>仅选匹配记录</button><button id="all-records" type="button">使用全部可用记录</button><button id="copy-records" type="button" disabled>复制到 EEGAGENT</button><button class="primary" id="apply-selection" type="submit">应用范围</button></div></div>
     </form>
   </dialog>
   <dialog id="workspace-dialog" aria-labelledby="workspace-title">
@@ -167,7 +171,7 @@
       <div class="settings-fields">
         <label class="settings-enable"><input id="model-enabled" type="checkbox"> 使用模型理解指令和规划</label>
         <label for="model-url">API 地址</label>
-        <div class="settings-control"><input id="model-url" type="url" maxlength="700" spellcheck="false"><button id="qwen-preset" type="button">本地 Qwen</button><button id="baidu-preset" type="button">百度千帆</button></div>
+        <div class="settings-control"><input id="model-url" type="url" maxlength="700" spellcheck="false"><button id="qwen-preset" type="button">本地 Qwen</button><button id="baidu-preset" type="button">DeepSeek（百度千帆）</button></div>
         <label for="model-key">API Key</label>
         <div class="settings-control"><input id="model-key" type="password" maxlength="4096" autocomplete="new-password" spellcheck="false"><button id="clear-model-key" type="button">清除临时 Key</button></div>
         <p id="model-key-state" class="note"></p>
@@ -216,6 +220,7 @@
           <label>平直标准差（µV）<input id="flat" type="number" min="0" step="any" value="0.1"></label>
           <label>工频峰与邻带比<input id="line-ratio" type="number" step="any" min="0.1" value="12"></label>
           <label>EEG 峰峰阈值（µV）<input id="artifact" type="number" step="any" min="1" value="150"></label>
+          <label>幅值质控范围 <select id="artifact-scope"><option value="analysis_channels">分析导联与广泛污染</option><option value="all_eeg">任一 EEG 导联超阈即剔除</option></select></label>
           <label>EOG 峰峰阈值（µV）<input id="eog-artifact" type="number" step="any" min="1" value="150"></label>
         </div>
         <div class="row"><button type="button" id="export-rules">导出当前质控规则</button><label class="file-control">导入质控规则<input id="qc-file" type="file" accept=".json,application/json"></label></div>

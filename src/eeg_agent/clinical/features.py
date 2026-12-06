@@ -236,6 +236,18 @@ def compute_erp(eeg, segments, protocol, config):
                 ],
             }
         )
+        if len(names) >= 2:
+            # Adapted from CogEEGAgent src/tools/erp.py (MIT). The input here
+            # is in µV and covers the selected leads, with no spatial centering.
+            rms = np.sqrt((waveform ** 2).mean(axis=0))
+            peak = int(np.argmax(rms))
+            display = np.union1d(np.arange(0, relative.size, stride), [peak])
+            charts.append({
+                "kind": "line",
+                "title": f"ERP 导联间均方根 · {condition} · 峰值 {rms[peak]:.2f} µV（{relative[peak] * 1000:.1f} ms）",
+                "x": (relative[display] * 1000).tolist(), "x_unit": "ms", "y_unit": "µV",
+                "series": [{"label": "RMS · " + " / ".join(names), "values": rms[display].tolist()}],
+            })
         for name, line in zip(names, waveform):
             scores = (
                 line

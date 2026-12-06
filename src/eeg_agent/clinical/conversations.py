@@ -10,13 +10,13 @@ from time import perf_counter
 from uuid import UUID, uuid4
 
 from filelock import FileLock, Timeout
-from flask import Response, abort, current_app, jsonify, request
+from flask import Response, abort, current_app, jsonify, request, send_file
 from pydantic import Field, ValidationError
 from werkzeug.exceptions import HTTPException
 
 from ..engine import encode, write_atomic
 from .agent import utc_now
-from .contracts import ClinicalError, Params, PipelineConfig
+from .contracts import TOOL_CONTRACTS, ClinicalError, Params, PipelineConfig
 from .followup import AVAILABLE_METRICS, COHORT, DATE_SCOPE, EEG_LIMIT, FOLLOWUP, select_followup
 from .model_usage import TurnUsage
 from .patients import patient_catalog
@@ -24,13 +24,16 @@ from .pipeline import DISPLAY
 from .planning import (
     CHANNEL,
     COMPARISONS,
+    QUALITY_ONLY,
     QC_THRESHOLD,
     SUBJECT,
     _feature_intent,
+    acquisition_dates,
     build_plan,
     catalog_facts,
     explanation_facts,
     read_only_intent,
+    recording_window,
     result_facts,
     result_intro,
     scope,
@@ -38,6 +41,8 @@ from .planning import (
     validate_plan,
 )
 from .skills import knowledge_reply, perception_request, recording_facts, utility_reply
+from .report_profiles import TITLES, report_candidates
+from .word_report import WORD_MIME, render_word_report, word_filename
 from .workflow import task_policy, workflow_steps
 from .workspaces import checked_path
 
@@ -64,8 +69,11 @@ class Turn(Params):
     turn_id: UUID | None = None
 
 
-class Approval(Params):
+class Revision(Params):
     revision: int
+
+
+class Approval(Revision):
     plan_id: str
 
 
@@ -88,12 +96,19 @@ REPEAT_CONFIG = re.compile(
     r"(?:请)?(?:(?:按|用|沿用)(?:刚才|上一轮|上次|之前|原来)(?:的)?(?:设置|配置|参数)(?:再)?"
     r"(?:跑|算|执行|分析)(?:一遍|一次)?|(?:再|重新)(?:跑|算|分析)(?:一遍|一次))[。！!]*"
 )
-RESULT_PANES = {"报告": "report", "结果": "chart", "图表": "chart", "质控": "qc", "轨迹": "trace"}
+RESULT_PANES = {"报告": "report", "复核单": "report", "复核报告": "report",
+                "结果": "chart", "图表": "chart", "质控": "qc", "轨迹": "trace"}
+WORKSPACE_QUERY = re.compile(r"(?:哪个|哪一个|什么)工作区|工作区(?:在哪|是什么|路径|位置)")
+QC_RESULT = re.compile(
+    r"(?:上一轮|上次|刚才|这次|本次|此前|最近一次).{0,32}(?:质控|伪迹|剔除|排除|保留|坏道)"
+    r"|(?:剔除|排除|保留)了?(?:多少|几)(?:个|段|次|份)?(?:试次|片段|分析窗|窗|记录)"
+)
 RESULT_NAVIGATION = re.compile(
     r"(?:(?:请|麻烦|能不能|能否|可以|能|帮我|给我|我想)\s*)*"
-    r"(?:查看|打开|看一下|看看|看|读一下|找一下|展示|调出)\s*"
-    r"(?:(?:刚才|上次|本次|这次|上一轮|当前|最近)(?:的|那份|这份)?\s*)?"
-    r"(?:分析|方法)?(?P<target>报告|结果|图表|质控|轨迹)(?:吗|呢|吧)?[。?？!！]*"
+    r"(?:(?:查看|打开|看一下|看看|看|读一下|找一下|展示|调出)|(?P<reverse>把|将))\s*"
+    r"(?:(?:刚生成|刚出的?|刚才|上次|本次|这次|上一轮|当前|最近|之前|刚刚)(?:的|那份|这份)?\s*)?"
+    r"(?:分析|方法)?(?P<target>复核报告|复核单|报告|结果|图表|质控|轨迹)"
+    r"(?(reverse)(?:打开|调出(?:来)?|展开|展示))(?:吗|呢|吧)?[。?？!！]*"
 )
 
 
@@ -159,6 +174,7 @@ def register_conversations(
     status_for,
     result_for,
     *,
+    cancel_run,
     model=None,
     registry,
 ):
@@ -305,6 +321,35 @@ def register_conversations(
                 raise Conflict("对话已更新，请重新打开数据范围。")
             source = require_source(state)
             return catalog_view(source, request.args.get("refresh") == "1", include_patients=True)
+
+    @api.get("/conversations/<uuid:identifier>/inventory-report")
+    def inventory_report(identifier):
+        with lock_for(identifier):
+            state = load(identifier)
+            if request.args.get("revision", type=int) != state["revision"]:
+                raise Conflict("对话范围已更新，请刷新后重新导出。")
+            source = require_source(state)
+            available = _within_patients(catalog(source, refresh=True)[0], state.get("patient_ids", []))
+            records = scope(available, state["record_ids"], "", default_all=True)
+            result = {
+                "records": [{**row.public(), "features": {}} for row in records],
+                "record_dates": {row.id: row.acq_date for row in records if row.acq_date},
+                "config": {"generated_at": utc_now(), "conversation": {"purpose": "inventory"}},
+            }
+        return send_file(
+            render_word_report(result, str(identifier)),
+            mimetype=WORD_MIME, as_attachment=True, download_name=word_filename(result, identifier),
+        )
+
+    @api.post("/conversations/<uuid:identifier>/cancel")
+    def cancel_chat_run(identifier):
+        query = decode(Revision)
+        with lock_for(identifier):
+            state = load(identifier)
+            if state["revision"] != query.revision:
+                raise Conflict("对话已更新，请刷新后重试。")
+            run = state.get("active_run")
+            return jsonify(accepted=bool(run and cancel_run(run["id"])))
 
     @api.get("/conversations/<uuid:identifier>")
     def get_chat(identifier):
@@ -553,6 +598,26 @@ def register_conversations(
                         skill="abstain",
                     )
                     return finish()
+                if re.fullmatch(r"(?:请\s*)?(?:你|您)?(?:有(?:哪[些类]|什么)功能|能做(?:什么|哪些事)|可以做(?:什么|哪些事)|(?:能|可以)(?:进行|使用|调用|支持)?(?:哪些|什么)工具(?:调用)?|(?:列举|列出|查看|展示)(?:一下)?(?:全面的|所有|全部|可用的|你支持的)?工具(?:清单)?|工具清单)[？?。！!\s]*", text):
+                    labels = {
+                        "ingest_recording": "读取并标准化 BDF、EDF、BrainVision",
+                        "preprocess": "滤波、重参考与坏道处理",
+                        "epoch_recording": "按事件、连续滑窗或静息协议切段",
+                        "audit_epochs": "审计有效片段及剔除原因",
+                        "compute_psd": "功率谱及绝对、相对频段功率",
+                        "compute_erp": "事件相关电位、峰值和潜伏期",
+                        "compute_timefreq_erd_ers": "时频分析与任务相关功率变化",
+                        "compute_connectivity": "导联功能连接（Coherence、PLV、wPLI）",
+                        "compute_lateralization": "左右对称性与侧化（BSI、LI）",
+                        "clinical_statistics": "被试内、访视配对及组间统计",
+                    }
+                    _message(
+                        state, "assistant",
+                        f"当前有 {len(TOOL_CONTRACTS)} 项分析工具。也可以查看患者清单、访视覆盖、质控和已有报告。",
+                        origin="local", skill="help",
+                        facts=[{"label": name, "value": labels.get(name, "分析工具")} for name in TOOL_CONTRACTS],
+                    )
+                    return finish()
                 for skill, reply in (
                     ("utility", utility_reply(text)),
                     ("knowledge", knowledge_reply(text)),
@@ -564,6 +629,12 @@ def register_conversations(
                         return finish()
             step("route", "识别任务")
             try:
+                if not query.action and WORKSPACE_QUERY.search(text) and not _feature_intent(text):
+                    workspace = registry.get(state["source"]) if state["source"] else None
+                    _message(state, "assistant",
+                             f"当前对话已绑定「{workspace.name}」。" if workspace else "当前对话尚未绑定工作区。",
+                             origin="local", skill="workspace", workspace_action=True)
+                    return finish()
                 patient = re.sub(
                     r"^(?:选择|切换到|只看)\s*(?:患者|病例|受试者)?\s*", "", text
                 ).rstrip("。！! ")
@@ -605,6 +676,7 @@ def register_conversations(
                         r"^(?:为什么|为啥|解释|报告(?:在哪|是什么)|查看报告|看报告|查看质控|看质控|质控(?:怎么|怎么样|剔除|排除|保留)|上次结果|结果(?:如何|怎么样))",
                         text,
                     )
+                    or QC_RESULT.search(text) and not re.search(r"再|重新|改成|调整", text)
                 )
                 if not query.action and (
                     navigation
@@ -658,9 +730,11 @@ def register_conversations(
                     )
                     pending = previous["blockers"] if previous else []
                     tools = _feature_intent(text)
+                    quality_only = bool(QUALITY_ONLY.search(text)) and not tools
                     suggestion, model_note = None, None
                     parameter_turn = not tools and (
                         QC_THRESHOLD.search(text)
+                        or (previous or state["config"]) and recording_window(text) is not None
                         or pending
                         and (
                             re.search(
@@ -678,6 +752,7 @@ def register_conversations(
                         and not query.action
                         and not intent
                         and not followup
+                        and not quality_only
                         and not repeat_config
                         and not parameter_turn
                         and (not model.offline or not tools)
@@ -703,6 +778,7 @@ def register_conversations(
                         or repeat_config
                         or tools
                         or parameter_turn
+                        or quality_only
                         or suggestion
                         and suggestion.action == "analysis"
                         or re.search(
@@ -721,6 +797,7 @@ def register_conversations(
                             or suggestion
                             or query.action
                             or parameter_turn
+                            or quality_only
                             or state["config"]
                             or (state.get("analysis_settings") or {}).get("features")
                             or followup
@@ -752,7 +829,7 @@ def register_conversations(
                     if (
                         not query.action
                         and (intent or analysis)
-                        and not followup and DATE_SCOPE.search(text)
+                        and not followup and DATE_SCOPE.search(text) and not acquisition_dates(text)[0]
                     ):
                         raise ClinicalError(
                             "请选择本次分析的患者与记录。随访查询可以使用「近一个月」或「最近 28 天」。"
@@ -768,6 +845,7 @@ def register_conversations(
                         state["record_ids"],
                         scope_text,
                         default_all=True,
+                        followup=followup,
                     )
                     if intent == "perception":
                         step("metadata", "读取记录头和事件标注")
@@ -784,6 +862,21 @@ def register_conversations(
                         return finish()
                     if intent in {"catalog", "coverage"}:
                         step("summary", "汇总记录和访视")
+                        if intent == "catalog" and re.search(r"(?:哪些|什么|所有|全部)(?:位)?患者|患者(?:清单|名单|都有谁)", text):
+                            entries = patient_catalog(records)
+                            shown = entries[:12]
+                            summary = f"当前范围识别到 {len(entries)} 位患者。"
+                            if len(entries) > len(shown):
+                                summary += "下面列出前 12 位，完整名单可在「患者清单」查看。"
+                            _message(
+                                state, "assistant", summary, origin="local", skill="catalog", catalog=True,
+                                facts=[
+                                    {"label": row["name"] or row["registered_id"] or row["id"],
+                                     "value": f"{len(row['records'])} 份记录"}
+                                    for row in shown
+                                ],
+                            )
+                            return finish()
                         if state["title"] in {"新分析", "新对话"}:
                             state["title"] = (
                                 "数据概览" if intent == "catalog" else "访视覆盖"
@@ -835,6 +928,11 @@ def register_conversations(
                         else next((item["field"] for item in pending), None)
                     )
                     step("validate", "检查文件头、参数和工具前置条件")
+                    pairing = paired.provenance() if paired else (
+                        previous.get("pairing")
+                        if previous and (parameter_turn or repeat_config)
+                        and set(ids) == set(previous["record_ids"]) else None
+                    )
                     plan = build_plan(
                         records,
                         text,
@@ -848,6 +946,7 @@ def register_conversations(
                         followup=followup,
                         followup_levels=paired.levels if paired else None,
                         followup_notes=paired.notes() if paired else (),
+                        visit_levels=pairing["levels_by_record"] if pairing else None,
                     )
                     inherited_goal = (
                         previous.get("objective")
@@ -858,6 +957,8 @@ def register_conversations(
                         else None
                     )
                     plan["objective"] = inherited_goal or text
+                    if pairing and (plan["config"].get("statistics") or paired):
+                        plan["pairing"] = pairing
                     plan.update(
                         source=source,
                         record_ids=ids,
@@ -876,6 +977,13 @@ def register_conversations(
                             parameter_turn or query.action or repeat_config or QC_THRESHOLD.search(text)
                         ),
                     )
+                    plan["report_templates"] = [
+                        TITLES[name] for name in report_candidates(
+                            [{"subject_id": row.subject_id, "acq_date": row.acq_date, "group": row.group}
+                             for row in records],
+                            plan["config"], purpose=plan["purpose"],
+                        )
+                    ]
                     simple = plan["task"]["mode"] == "quick"
                     if not simple:
                         plan["steps"] = workflow_steps(plan["config"], DISPLAY)
@@ -914,7 +1022,7 @@ def register_conversations(
                     if isinstance(exc, ClinicalError)
                     else "病例文件读取失败，请刷新病例目录。"
                 )
-                _message(state, "status", reason)
+                _message(state, "status", reason, workspace_action=not state["source"])
             except ValidationError as exc:
                 if previous and not previous["blockers"]:
                     state["draft"] = None
@@ -943,6 +1051,7 @@ def register_conversations(
             "purpose": plan.get("purpose", "analysis"),
             "steps": plan.get("steps", []),
             "versions": dict(zip(plan["record_ids"], plan["versions"])),
+            "pairing": plan.get("pairing"),
         }
         instruction = plan["objective"]
         if instruction != plan["instruction"]:

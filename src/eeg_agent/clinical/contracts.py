@@ -71,6 +71,7 @@ class QCConfig(Params):
     bad_channel_policy: Literal["drop", "interpolate"] = "drop"
     flat_std_uv: float = Field(0.1, ge=0)
     line_noise_ratio: float | None = Field(12, gt=0)
+    artifact_scope: Literal["analysis_channels", "all_eeg"] = "analysis_channels"
     artifact_peak_to_peak_uv: float | None = Field(150, gt=0)
     eog_peak_to_peak_uv: float | None = Field(150, gt=0)
 
@@ -162,6 +163,7 @@ class StatsConfig(Params):
 
 
 class PipelineConfig(Params):
+    quality_only: bool = False
     ingest: IngestConfig = Field(default_factory=IngestConfig)
     protocol: ProtocolConfig | None = None
     qc: QCConfig = Field(default_factory=QCConfig)
@@ -206,7 +208,8 @@ FEATURE_CONTRACTS = {
     "compute_erp": Contract(
         ERPConfig,
         ("event_locked", "actual events", "baseline_window", "min_valid_trials"),
-        ("ERP waveform", "peak_amplitude_uv", "peak_latency_ms"),
+        ("ERP waveform", "peak_amplitude_uv", "peak_latency_ms",
+         "selected-lead RMS waveform and peak when at least two leads are available"),
     ),
     "compute_timefreq_erd_ers": Contract(
         TimeFrequencyConfig,
@@ -253,7 +256,7 @@ TOOL_CONTRACTS = {
             "valid Nyquist limits",
             "reference or montage channels when selected",
         ),
-        ("preprocessed continuous EEG", "channel audit"),
+        ("preprocessed continuous EEG", "channel audit", "raw_signal_quality per EEG lead"),
     ),
     "epoch_recording": Contract(
         ProtocolConfig,

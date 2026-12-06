@@ -11,6 +11,7 @@ body.chat-app.inspector-open { grid-template-columns: var(--history-width) var(-
 body.chat-app.sidebar-closed { grid-template-columns: var(--patients-width) minmax(0, 1fr); }
 body.chat-app.sidebar-closed.inspector-open { grid-template-columns: var(--patients-width) minmax(0, 1fr) minmax(300px, 38%); }
 .sidebar-closed .chat-sidebar { display: none; }
+#close-patients { display: none; }
 .chat-sidebar {
   min-height: 0;
   display: flex;
@@ -36,7 +37,7 @@ body.chat-app.sidebar-closed.inspector-open { grid-template-columns: var(--patie
 .medicine-crest::before { content: ""; width: 35px; height: 35px; background: url("/assets/cuhksz-medicine.png") -234.75px -12.55px / 321.6px auto no-repeat; }
 .patient-sidebar { min-height: 0; min-width: 0; display: grid; grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); background: #F7F6F2; border-right: 1px solid var(--line); }
 .patient-directory, .patient-detail { min-height: 0; min-width: 0; padding: 12px 10px; }
-.patient-directory { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 6px; }
+.patient-directory { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto; gap: 6px; }
 .patient-heading, .patient-actions { display: flex; align-items: center; gap: 5px; justify-content: space-between; }
 .patient-heading > div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .patient-heading h2, .patient-detail h2 { font-size: 15px; margin: 0; color: var(--ink); }
@@ -129,6 +130,10 @@ body.chat-app.sidebar-closed.inspector-open { grid-template-columns: var(--patie
 .composer-usage { color: var(--muted); font-size: 13.5px; line-height: 1.65; padding: 1px 1px 0; }
 .activity-steps { margin: 6px 0; padding: 0 0 0 23px; color: var(--muted); font-size: 13.5px; line-height: 1.65; }
 .activity-steps:empty, #case-copy-status:empty { display: none; }
+.live-activity { color: var(--muted); }
+.live-activity::before { content: ""; display: inline-block; width: .55em; height: .55em; margin-inline-end: .55em; border-radius: 50%; background: currentColor; animation: activity-pulse 1.25s ease-in-out infinite alternate; }
+@keyframes activity-pulse { to { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .live-activity::before { animation: none; } }
 #case-copy-status { overflow-wrap: anywhere; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 .inspector { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--paper); border-left: 1px solid var(--line); }
@@ -170,6 +175,7 @@ body.chat-app.sidebar-closed.inspector-open { grid-template-columns: var(--patie
   body.chat-app.sidebar-closed.inspector-open { grid-template-columns: minmax(0, 1fr) minmax(270px, 38%); }
   .patient-sidebar { display: none; position: fixed; z-index: 6; inset: 49px auto 0 0; width: min(296px, 87vw); box-shadow: 3px 0 15px #29354225; }
   .patients-open .patient-sidebar { display: grid; }
+  #close-patients { display: inline-block; }
   #toggle-patients { display: inline-block; }
 }
 @media (max-width: 930px) and (min-width: 761px) {

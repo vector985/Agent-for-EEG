@@ -1,5 +1,58 @@
 # Agent4EEG 真实数据评测
 
+## 卒中康复科工作区验收
+
+### 本地开发基准 v3
+
+主评测使用三个本地卒中工作区、22 项临床场景和 4 项质控规则对照。每次执行从新的浏览器会话开始。任务清单冻结输入、医生指令、可用的患者选择、追问答复和独立预期。浏览器将清单 SHA-256 写入每个用例，评分时拒绝清单版本不匹配的证据。两个质控设置重复使用相同的原始文件。样本数按评测用例统计。
+
+| 任务 | 用例数 | 核验对象 |
+| --- | ---: | --- |
+| T1 资料与日期 | 3 | 患者登记表、空日期查询、非法日期提示 |
+| T2 质控 | 5 | 逐记录 QC、有效窗、规则对照；4 项专项按文件哈希与试次编号计算剔除窗 F1 |
+| T3 个体指标与事件 | 4 | C3 Alpha 相对功率、C3/C4 PLV 和 LI 结果、ERP 的事件和基线以及低试次阻断 |
+| T4 同日分析 | 2 | 同一或多个患者的文件集合、完整记录数、日期和 Word 模板 |
+| T5 纵向随访 | 6 | 指定日期与日期区间、早于区间的基线、全部重复记录、登记配对及参考方式阻断 |
+| T6 缺参与不可比 | 6 | 缺事件、缺对照或基线、访视歧义、缺日期时的具体反馈及执行状态 |
+
+主分数先按题评分，再取各任务族的平均分，最后六族等权。一般题按临床终点是否完整计 0 或 1。四项质控专项以剔除窗为阳性，在请求范围、报告等终点成立时按 F1 计分，换错文件计 0。严格通过另要求全部审计项通过，包括计划工具、窗数与浏览器断言。缺题或产物损坏计 0 并列出原因。报告另列短、长流程的成绩，用例耗时包含浏览器操作、分析和下载。长流程标签覆盖跨记录整合、事件补参及成组的质控对照。
+
+C3 Alpha 参考值由独立脚本对指定 BDF 校验哈希后读取，按已复核的保留窗进行 50 Hz 陷波、2 秒 Welch 和 8–13 Hz / 1–45 Hz 积分。比较容差为相对 1e-5、绝对 1e-8。PLV 等有界指标须落在方法定义的区间内，应产出指标的任务必须交付实际数值。下载的分析 Word 须包含对应运行编号。当前随访工作区缺少源参考登记，因此质控保留窗照常核验，统计有效配对应为 0 并写明原因。各题分别记录模型调用和规划是否实际采用，模型对比需固定清单、预算和临床设置。[EEGAgentBench 评测设计](https://arxiv.org/html/2609.31632v1#S4.SS1)
+
+```powershell
+$env:PYTHONPATH='src'
+$d='<本地卒中评测工作区>'
+$manifest=Join-Path $d 'stroke-reference-v3.json'
+$evidence=Join-Path $d ('browser-evidence\stroke-' + (Get-Date -Format yyyyMMdd-HHmmss))
+python -m benchmarks.stroke_suite $d $manifest
+# 指向已启动的本地测试实例。Edge 和 Playwright 路径设置见 AGENTS.md。
+node benchmarks/hospital_browser.mjs $manifest $evidence http://127.0.0.1:8780/
+python -m benchmarks.stroke_review $manifest "$evidence\results.json" --output "$evidence\scores.json"
+```
+
+### 既有场景与历史复评
+
+医院任务使用固定工作区、医生指令、预选患者、事件补充步骤和独立预期。同一套题适用于本地规则、离线模型和已配置的 API。每轮单独存放浏览器证据，保留模型版本、日期、工具与 QC 配置后再做模型间比较。借鉴 EEGAgentBench 的固定工具、按任务评分和轨迹复查，医院评分采用各任务族通过率的等权平均。[EEGAgentBench](https://arxiv.org/html/2609.31632v1)
+
+| 医生任务 | 验收依据 |
+| --- | --- |
+| 资料盘点、单日查找 | 选中患者与下载的资料表一致，未登记基线、日期冲突或无记录时答复具体原因 |
+| 单次 EEG 与预处理 | 逐记录核对实际执行的工具、跳过原因和质控结果。固定文件的专项用例另核对源哈希和保留窗数 |
+| 单患者同日多份、跨日随访 | 核对记录数、采集日和报告类型，区分两个指定日期与连续日期区间 |
+| 多患者同日横向、跨日纵向 | 核对患者集合、记录总数、登记配对人数、Word 表内有效人数。在已人工复核的质控对照中额外断言实际有效配对 |
+| 事件分析与缺参 | ERP 缺事件进入指定追问。补充事件和基准窗后仍需满足最低试次，低于阈值应留下跳过原因 |
+
+先用 `benchmarks/hospital_browser.mjs` 收集 UI 运行及下载的 Word，再用以下命令独立评分。每个证据文件旁须保留浏览器下载的各用例子目录。缺项按失败计，同一任务的多轮结果分别评分。
+
+```powershell
+$env:PYTHONPATH='src'
+$d='<本地卒中评测工作区>'
+python -m benchmarks.stroke_review "$d\browser-scenarios.json" "$d\browser-evidence\final-analysis\results.json" "$d\browser-evidence\final-scope\results.json"
+python -m benchmarks.stroke_review "$d\qc-browser-scenarios.json" "$d\browser-evidence\qc-comparison\results.json"
+```
+
+这批题用于开发回归。验证跨患者泛化时应先按患者封存留出集，同一患者的全部日期和重复记录进入同一个集合。比较模型时使用相同输入、工具、确认步骤与计算预算，单列模型实际参与的任务。增加新患者批次前，由复核者先登记目标文件、日期、预期处理方式及可验证的分母。
+
 这套基准从 `F:\EEG\Public Data` 读取现有文件，在 `runs/clinical-dataset-benchmark` 写入片段、用例结果和报告。实际处理由 EEG 工具执行。纯规则与本机模型使用同一套任务，以便比较自然语言选工具和执行确认。
 
 ## 数据与工作区

@@ -113,9 +113,88 @@ class DialogueTests(unittest.TestCase):
         answer = self.state["messages"][-1]
         self.assertEqual(answer["run_id"], run_id)
         self.assertIn("结合功能量表和临床随访复核", answer["text"])
+        self.post("/messages", text="把刚生成的复核单调出来")
+        answer = self.state["messages"][-1]
+        self.assertEqual((answer["skill"], answer["pane"], answer["run_id"]),
+                         ("result_navigation", "report", run_id))
+        self.post("/messages", text="上一轮剔除了几个试次？")
+        answer = self.state["messages"][-1]
+        self.assertEqual((answer["skill"], answer["pane"], answer["run_id"]), ("qc", "qc", run_id))
+        expected = sum(r["qc"]["raw_trials"] - r["qc"]["retained_trials"] for r in result["records"])
+        self.assertIn({"label": "剔除片段数", "value": expected}, answer["facts"])
+        self.assertIsNone(self.state["active_run"])
         self.select("demo", "D02")
         self.assertIsNone(self.state["last_run_id"])
         self.assertIsNone(self.state["config"])
+
+    def test_spoken_event_windows_keep_record_crop_separate(self):
+        self.select("demo", "D05")
+        self.post("/messages", text="分析所选记录 C3/C4 的 ERP")
+        self.assertIn("event_label", {b["field"] for b in self.state["draft"]["blockers"]})
+        self.post("/messages", text="left-task", action="choose_event", plan_id=self.state["draft"]["id"])
+        self.post("/messages", text="用事件前 0.5 秒到事件开始作为基线，分析窗从 0 到 2 秒")
+        plan = self.state["draft"]
+        self.assertFalse(plan["blockers"])
+        protocol = plan["config"]["protocol"]
+        self.assertEqual(protocol["baseline_window"], [-0.5, 0])
+        self.assertEqual(protocol["analysis_window"], [0, 2])
+        self.assertEqual(protocol["event_labels"], ["left-task"])
+        self.assertIsNone(protocol["recording_window_s"])
+
+    def test_cancel_queued_and_running_conversation_analyses(self):
+        from eeg_agent.clinical.pipeline import _process_record
+
+        entered, resume = Event(), Event()
+        processed = []
+
+        def pause_first(*args):
+            processed.append(args[0].id)
+            entered.set()
+            self.assertTrue(resume.wait(10))
+            return _process_record(*args)
+
+        def start():
+            state = self.client.post(self.api + "/conversations", headers=self.origin).get_json()
+            path = self.api + "/conversations/" + state["id"]
+            for name, data, status in (
+                ("selection", {"source": "demo", "record_ids": []}, 200),
+                ("messages", {"text": "只做预处理与质控"}, 200),
+            ):
+                answer = self.client.post(f"{path}/{name}", headers=self.origin,
+                                          json={"revision": state["revision"], **data})
+                self.assertEqual(answer.status_code, status)
+                state = answer.get_json()
+            response = self.client.post(path + "/execute", headers=self.origin,
+                                        json={"revision": state["revision"], "plan_id": state["draft"]["id"]})
+            self.assertEqual(response.status_code, 202)
+            return path, response.get_json()
+
+        def stop(path, state):
+            response = self.client.post(path + "/cancel", headers=self.origin,
+                                        json={"revision": state["revision"]})
+            self.assertTrue(response.get_json()["accepted"])
+            return f"{self.api}/runs/{state['active_run']['id']}"
+
+        with patch("eeg_agent.clinical.pipeline._process_record", side_effect=pause_first):
+            try:
+                running_path, running = start()
+                self.assertTrue(entered.wait(3))
+                queued_path, queued = start()
+                queued_url = stop(queued_path, queued)
+                self.assertEqual(self.client.get(queued_url).get_json()["state"], "cancelled")
+                run_url = stop(running_path, running)
+                self.assertTrue(self.client.get(run_url).get_json()["cancel_requested"])
+            finally:
+                resume.set()
+            until = time.monotonic() + 8
+            while time.monotonic() < until:
+                if self.client.get(run_url).get_json()["state"] == "cancelled":
+                    break
+                time.sleep(.05)
+            self.assertEqual(self.client.get(run_url).get_json()["state"], "cancelled")
+        self.assertEqual(len(processed), 1)
+        self.assertEqual(self.client.get(run_url + "/files/report.docx").status_code, 404)
+        self.assertIsNone(self.client.get(running_path).get_json()["active_run"])
 
     def test_recovery_questions_use_cohort_admission_and_dated_pairing(self):
         self.post("/selection", source="demo", record_ids=[])

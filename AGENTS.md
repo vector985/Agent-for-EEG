@@ -21,6 +21,8 @@ Agent4EEG 是面向康复科医生和脑电科研人员的本地工作台。医�
 
 ## 代码入口与模块
 
+原始导联幅值与平直度使用 EEGAgentBenchmark 的噪声工具算法，选定导联的 ERP 均方根波形使用 CogEEGAgent 的计算方法。前者对输入的 µV 信号做描述性测量，后者只处理已通过现有试次和基准窗检查的 ERP。固定上游版本、改动和附带许可证见 [第三方来源](src/eeg_agent/third_party_licenses/SOURCES.txt)。
+
 | 范围 | 入口 | 责任 |
 | --- | --- | --- |
 | 对话、计划与工作区 | `src/eeg_agent/clinical/` 下的 `api.py`、`conversations.py`、`skills.py`、`model_planner.py`、`model_usage.py`、`workflow.py`、`planning.py`、`workspaces.py` | 意图提取、事件流、记录范围、写入边界、快照、逐项审查与模型用量 |
@@ -30,12 +32,17 @@ Agent4EEG 是面向康复科医生和脑电科研人员的本地工作台。医�
 | 预处理和质控 | `qc.py`、`waveform.py` | 滤波、参考、坏道和伪迹规则、原始及处理后波形对照 |
 | 指标计算 | `features.py` | PSD、ERP、时频 ERD/ERS、Coherence/PLV/wPLI、BSI/LI |
 | 统计、执行与报告 | `statistics.py`、`pipeline.py` | 受试者级聚合、分步执行与核查、配置快照、结果和报告 |
+| Word 模板与资料盘点 | `report_profiles.py`、`word_report.py`、`conversations.py` | 从患者、日期和统计设计确定候选模板；本地结构化渲染和资料统计下载 |
 | 页面 | `web/clinical-chat.ts`、`web/analysis-settings.ts`、`web/clinical.ts`、`src/eeg_agent/web_assets/` | 对话、分析设置与按需打开的结果侧栏 |
 | 评测 | `benchmarks/dialogue.py`、`benchmarks/offline_models.py`、`benchmarks/clinical_datasets.py` | 多轮任务与权限、模型对照、公开和合成 EEG 端到端评测 |
 
 表中未带完整路径的 Python 文件均位于 `src/eeg_agent/clinical/`。工具 Schema 可通过 `GET /api/clinical/contracts` 查看。临床运行写入工作区的 `EEGAGENT/runs/<run-id>`，保存 `pipeline-config.json`、`qc-rules.json`、`trace.json`、`results.json` 和 `report.md`。旧版的 `src/eeg_agent/engine.py` 与 `benchmarks/run.py` 用于验证工具调用和故障恢复。
 
 ## 开发与验收
+
+医院端基准 v3 使用 `benchmarks.stroke_suite` 冻结本地任务清单，`hospital_browser.mjs` 采集真实交互，`benchmarks.stroke_review` 输出分任务、分流程及逐题结果。复跑保留独立证据目录。临床测试工作流使用合成工作区运行 Python、Web 和浏览器验收。[卒中工作区评测](CLINICAL_BENCHMARK.md#本地开发基准-v3)
+
+卒中医院任务的浏览器证据用 `benchmarks.stroke_review` 评分。新场景先固定预期，再核对实际记录、执行或跳过的工具、配对分母及下载的 Word。采用 EEGAgentBench 的分任务评测思路，按本院数据和业务设置任务。分析计划采用已登记的工具契约，指标、分母与报告证据由本地程序校验。[医院验收](CLINICAL_BENCHMARK.md#卒中康复科工作区验收) · [CogEEGAgent](https://arxiv.org/html/2607.25045v1)
 
 Windows 开发环境使用 Python 3.10+、Node.js 22.15+。在项目根目录运行以下命令。GPU 设备由本机实际枚举结果确定，`Vulkan1` 已用于当前开发机。应用默认端口为 8765，模型默认端口为 8781。
 

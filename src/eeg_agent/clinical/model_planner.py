@@ -84,6 +84,12 @@ class Reply(Params):
     text: str = Field(min_length=1, max_length=700)
 
 
+class ReportDraft(Params):
+    template: str = Field(max_length=40)
+    finding: Literal["comparison", "descriptive", "quality_only", "inventory", "quality"]
+    review: Literal["followup", "coverage", "quality", "inventory"]
+
+
 class Preference(Params):
     enabled: bool = True
     api_url: str = Field(default=BAIDU_DEFINITION[0], max_length=700)
@@ -267,6 +273,8 @@ def _interpret(connection, text, previous_features, observe, on_request):
         "你是 EEG 工作台的意图规划器，仅输出一个 JSON 对象。"
         "action 只能为 analysis（分析）、catalog（目录）、coverage（检查访视覆盖或数据缺项）、help（帮助）、unknown。"
         "features 是所需工具名数组，工具只能来自 tools。比较、统计、出图属于 analysis；盘点或检查覆盖优先区分。"
+        "只选直接回答问题的工具。运动或刺激任务中，相对任务前基线的节律增强或减弱只选 "
+        "compute_timefreq_erd_ers，并使用 event_locked；只有用户明确另要独立功率谱时才再选 compute_psd。"
         "comparison 为 null 或 paired_visit、between_group、within_condition，仅在明确要求比较时指定。"
         "protocol 为 null 或 event_locked、resting、sliding。不要输出说明、事实、参数值、记录标识或执行决定。"
         '格式示例 {"action":"analysis","features":["compute_psd"],"comparison":null,"protocol":null}。'
@@ -512,6 +520,48 @@ class ChatPlanner:
             return _write_reply(connection, kind, facts, observe, on_request), None
         except ClinicalError as error:
             return None, str(error)
+
+    def report_fields(self, choices):
+        with self.lock:
+            if not self.preference.enabled:
+                return None
+            connection = self._connection(self.preference)
+        if connection.source == "none" and urlsplit(connection.preference.api_url).hostname not in {
+            "127.0.0.1", "localhost", "::1",
+        }:
+            return None
+        try:
+            concise = (
+                {"thinking": {"type": "disabled"}}
+                if urlsplit(connection.preference.api_url).hostname == BAIDU_HOST
+                and connection.preference.model.startswith("deepseek-v4")
+                else {}
+            )
+            payload = _completion(
+                connection,
+                {
+                    "model": connection.preference.model,
+                    "temperature": 0,
+                    "max_tokens": 120 if connection.offline else 1280,
+                    **concise,
+                    **_local_constraints(connection, ReportDraft),
+                    "messages": [
+                        {"role": "system", "content": (
+                            "你为脑电分析复核单选择模板和编辑字段。只返回 JSON，字段 template、finding 和 review。"
+                            "每个字段必须在提供的允许值内。template 是已验证候选，优先使用首个专用模板。"
+                            "finding 概括报告有比较、描述性结果、目录统计或质控。"
+                            "review 选择优先提醒随访、资料覆盖或质控。不要添加解释、患者资料、数字或诊断。"
+                        )},
+                        {"role": "user", "content": json.dumps(choices)},
+                    ],
+                },
+                None,
+                None,
+            )
+            fields = ReportDraft.model_validate_json(_message_content(payload)).model_dump()
+        except (ClinicalError, AttributeError, IndexError, KeyError, TypeError, ValidationError):
+            return None
+        return fields if all(value in choices[key] for key, value in fields.items()) else None
 
 
 def register_model_settings(api, planner):

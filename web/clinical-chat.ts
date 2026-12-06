@@ -6,11 +6,11 @@ type Source = string;
 type Workspace = {id: Source; name:string; path:string|null};
 type Skill = {id:string; name:string; input:string; time:string; space:string; mode:"answer"|"read"|"compute"};
 type Pane = "chart" | "qc" | "report" | "trace";
-type Recording = { id: string; subject_id: string|null; session_id: string|null; condition: string|null; group: string|null; format?: string };
+type Recording = { id: string; subject_id: string|null; session_id: string|null; condition: string|null; group: string|null; format?: string; acq_date?: string|null };
 type Protocol = { mode: string; baseline_window?: number[]|null; analysis_window: number[]; event_labels: string[]; alignment: string;
   window_seconds: number; step_seconds: number; min_valid_trials: number; recording_window_s?:number[]|null };
 type Configuration = {
-  features: string[]; protocol: Protocol; qc: { artifact_peak_to_peak_uv: number|null; eog_peak_to_peak_uv: number|null; reference: string };
+  features: string[]; protocol: Protocol; qc: { artifact_peak_to_peak_uv: number|null; eog_peak_to_peak_uv: number|null; reference: string; artifact_scope?:string };
   statistics?: { levels: string[]; band?: string; extra_bands?: string[]; channels: string[] };
   psd: { channels: string[]; bands: string[] }; erp: { channels: string[]; bands: string[] };
   timefreq: { channels: string[]; bands: string[] }; connectivity: {pairs: string[][]}; lateralization: {pairs: string[][]};
@@ -18,9 +18,10 @@ type Configuration = {
 type Blocker = { field: string; message: string; options: string[] };
 type WorkflowStep = {id:string; label:string; check:string; status?:string; checked?:number; findings?:string[]};
 type Plan = { id: string; records: Recording[]; blockers: Blocker[]; config: Configuration; protocol: string; features: string[];
-  notes: string[]; routing?: string; run_id?: string; parent_run_id?: string; purpose?:string;
+  notes: string[]; routing?: string; run_id?: string; parent_run_id?: string; purpose?:string; report_templates?:string[];
   task?: {mode:"quick"|"planned"; reasons:string[]}; steps?:WorkflowStep[] };
 type Message = { id: string; kind: "user"|"assistant"|"plan"|"recipe"|"running"|"result"|"status"; text: string; plan?: Plan;
+  workspace_action?: boolean;
   pane?: Pane; run_id?: string; catalog?: boolean; origin?: "local"|"model"; skill?:string; notice?: string; facts?: {label:string;value:string|number}[];
   workflow?:WorkflowStep[]; steps?:TurnStep[]; run_stages?:string[]; turn_id?:string; agent?:boolean; auto_open?:boolean };
 type TurnStep = {stage:string; label:string; elapsed_ms:number};
@@ -57,8 +58,11 @@ const example = {
 let session: Session | undefined;
 let history: History = [];
 let mutation = false;
+let initializing = true;
+let stoppingRun: string | undefined;
 let pendingTurn: Message | undefined;
 let pendingAgent: (Message & {steps:TurnStep[]}) | undefined;
+let failedTurn: {id:string; sessionId:string; text:string; action?:string; planId?:string} | undefined;
 let copying = false;
 let poll: ReturnType<typeof setTimeout> | undefined;
 let currentCatalog: Catalog | undefined;
@@ -166,6 +170,7 @@ function patientActions() {
   const locked = mutation || Boolean(session?.active_run);
   byId<HTMLButtonElement>("patient-refresh").disabled = !session?.source || patientLoading || locked;
   byId<HTMLButtonElement>("patient-records").disabled = !session?.source || locked;
+  byId<HTMLButtonElement>("patient-inventory-report").disabled = !session?.source || locked;
   byId<HTMLButtonElement>("patient-attach").disabled = !patientPicks.size || locked || patientLoading;
   byId("patient-selected").textContent = patientPicks.size ? `已选 ${patientPicks.size} 位` : "";
   const clear = document.getElementById("clear-patient-context") as HTMLButtonElement|null;
@@ -328,7 +333,7 @@ function status() {
   byId<HTMLButtonElement>("send").disabled = locked || executing;
   byId<HTMLButtonElement>("composer-context").disabled = locked || executing;
   byId<HTMLButtonElement>("open-workspace").disabled = locked || executing;
-  byId<HTMLButtonElement>("new-chat").disabled = mutation;
+  byId<HTMLButtonElement>("new-chat").disabled = initializing || mutation;
   for (const action of document.querySelectorAll<HTMLButtonElement|HTMLSelectElement>("#messages [data-plan-action]")) {
     const eventMissing = action instanceof HTMLButtonElement && action.type === "submit"
       && !action.form?.querySelector("select")?.value;
@@ -357,7 +362,9 @@ function fieldsFor(plan:Plan): [string,string][] {
   }))];
   const result: [string,string][] = [
     ["范围",plan.records.length + " 份记录 · " + compact(plan.records)],["分析",plan.features.join("、")],["导联",channelNames.join("、") || "有效 EEG 导联"],
-    ["协议",plan.protocol],["质控","EEG 峰峰阈值 " + (param.qc.artifact_peak_to_peak_uv == null ? "关闭" : param.qc.artifact_peak_to_peak_uv + " µV")],
+    ...(plan.report_templates?.length ? [["复核报告",plan.report_templates.join(" / ")]] : []),
+    ["协议",plan.protocol],["质控","EEG 峰峰阈值 " + (param.qc.artifact_peak_to_peak_uv == null ? "关闭" : param.qc.artifact_peak_to_peak_uv + " µV")
+      + (param.qc.artifact_scope === "all_eeg" || !channelNames.length ? "，检查全部有效 EEG 导联" : "，检查分析导联与广泛污染")],
   ];
   if (bands.length) result.push(["频段",bands.join("、")]);
   if (param.protocol.recording_window_s) result.push(["记录时段",param.protocol.recording_window_s.join("–") + " s"]);
@@ -436,6 +443,9 @@ function planCard(plan:Plan, live:boolean, title?:string) {
       actions.append(planAction("填写基准窗",()=>promptWith("基准窗 [-0.5, 0]")));
       block.append(actions);
     }
+    if (live && item.field === "recording_window") {
+      block.append(planAction("填写记录时段",()=>promptWith("从 0 到 8 秒")));
+    }
     box.append(block);
   }
   if (plan.notes.length) {
@@ -468,12 +478,14 @@ function drawMessages() {
     const author = item.kind === "user" ? "用户" : item.kind !== "status" || item.agent ? "Agent" : "本地工作区";
     node.append(el("div",author,"message-author"));
     if (item.kind !== "user" && item.steps?.length) {
-      const steps = stepList(item.steps.map(step=>step.label));
       if (item === pendingAgent) {
-        steps.id = "pending-steps";
-        steps.setAttribute("aria-live","polite");
+        const current = el("p",item.steps.at(-1)?.label || "正在处理请求", "live-activity");
+        current.id = "pending-steps";
+        current.setAttribute("role","status");
+        node.append(current);
+      } else {
+        node.append(detail("查看处理步骤",stepList(item.steps.map(step=>step.label))));
       }
-      node.append(steps);
     }
     if (item.text) node.append(el("p",item.text,"turn-body"));
     if (item.facts?.length) {
@@ -499,8 +511,11 @@ function drawMessages() {
     if (item.kind === "running" && item.run_id === session.active_run?.id) {
       const row = el("div","","row");
       row.append(button("查看运行轨迹",()=>void openPane(item.run_id!,"trace")));
+      const stop = button(stoppingRun === item.run_id ? "正在停止…" : "停止分析",()=>void stopRun());
+      stop.disabled = stoppingRun === item.run_id;
+      row.append(stop);
       node.append(row);
-      const activity = stepList([]);
+      const activity = el("p","正在等待执行…","live-activity");
       activity.id = "run-activity";
       activity.setAttribute("aria-live","polite");
       node.append(activity);
@@ -517,14 +532,15 @@ function drawMessages() {
       row.append(button("查看患者",openPatients));
       node.append(row);
     }
+    if (item.workspace_action) node.append(button(session.source ? "本对话工作区" : "选择工作区",()=>void openWorkspaces()));
     if (item.run_id && (item.kind === "result" || item.pane)) {
       const bar = el("div","","row");
       if (item.kind === "result") {
         for (const [label,pane] of [["图表","chart"],["质控","qc"],["报告","report"],["轨迹","trace"]] as [string,Pane][]) {
           bar.append(button(label,()=>void openPane(item.run_id!,pane)));
         }
-        if (item.run_stages?.length) node.append(stepList(runLabels(item.run_stages)));
-        if (item.workflow?.length) node.append(workflowTable(item.workflow,true));
+        if (item.run_stages?.length) node.append(detail("查看运行步骤",stepList(runLabels(item.run_stages))));
+        if (item.workflow?.length) node.append(detail("查看逐项复核",workflowTable(item.workflow,true)));
       } else if (item.pane) {
         bar.append(button("查看依据",()=>void openPane(item.run_id!,item.pane!)));
       }
@@ -642,37 +658,50 @@ async function send(text:string,extra?:{action:string;plan_id:string}) {
   text = text.trim();
   if (!text || mutation || !session || session.active_run) return;
   const {id,revision} = session;
-  const turnId = crypto.randomUUID();
+  const retry = failedTurn;
+  const sameTurn = retry && retry.sessionId === id && retry.text === text &&
+    retry.action === extra?.action && retry.planId === extra?.plan_id;
+  const turnId = sameTurn ? retry.id : crypto.randomUUID();
+  failedTurn = undefined;
   mutation = true;
   pendingTurn = {id:turnId,kind:"user",text};
   if (!extra) prompt.value = "";
   messageAt("chat-error");
   drawMessages();
   status();
+  function acceptTurn(result:Session) {
+    renderState(result);
+    updateHistory();
+    const reply = result.messages.at(-1);
+    if (reply?.auto_open && reply.run_id && reply.pane) void openPane(reply.run_id,reply.pane,false);
+  }
   try {
     const result = await streamMessage(id,{revision,text,turn_id:turnId,...extra},(step)=> {
       const current = document.getElementById("pending-steps");
       pendingAgent ??= {id:turnId + "-agent",kind:"assistant",text:"",steps:[]};
       pendingAgent.steps.push(step);
-      if (current) current.append(el("li",step.label));
+      if (current) current.textContent = step.label;
       else drawMessages();
       const flow = byId("conversation-scroll");
       flow.scrollTop = flow.scrollHeight;
     });
     pendingTurn = undefined;
     pendingAgent = undefined;
-    renderState(result);
-    updateHistory();
-    const reply = result.messages.at(-1);
-    if (reply?.auto_open && reply.run_id && reply.pane) void openPane(reply.run_id,reply.pane,false);
+    acceptTurn(result);
   } catch(error) {
     pendingTurn = undefined;
     pendingAgent = undefined;
     try {
       const actual = await json<Session>(sessionPath(id));
+      if (actual.messages.some(item=>item.turn_id === turnId)) {
+        acceptTurn(actual);
+        return;
+      }
       renderState(actual);
-      if (actual.messages.some(item=>item.turn_id === turnId)) return;
     } catch { /* Display the message error and keep the draft available. */ }
+    if (!(error instanceof RequestError) || error.status >= 500) {
+      failedTurn = {id:turnId,sessionId:id,text,action:extra?.action,planId:extra?.plan_id};
+    }
     if (!extra && !prompt.value) prompt.value = text;
     messageAt("chat-error",err(error));
   } finally {
@@ -683,6 +712,22 @@ async function send(text:string,extra?:{action:string;plan_id:string}) {
   }
 }
 async function execute(id:string) { await update("/execute",{plan_id:id}); }
+async function stopRun() {
+  const current = session;
+  if (!current?.active_run || stoppingRun === current.active_run.id) return;
+  stoppingRun = current.active_run.id;
+  drawMessages();
+  try {
+    await json(sessionPath(current.id) + "/cancel",{revision:current.revision});
+    await progress();
+  } catch (error) {
+    stoppingRun = undefined;
+    if (session?.id === current.id) {
+      drawMessages();
+      messageAt("chat-error",err(error));
+    }
+  }
+}
 function schedule() {
   if (poll) clearTimeout(poll);
   if (session?.active_run) poll = setTimeout(()=>void progress(),430);
@@ -691,17 +736,17 @@ async function progress() {
   const id = session?.id, run = session?.active_run?.id;
   if (!id || !run) return;
   try {
-    const [current,state] = await Promise.all([json<Session>(sessionPath(id)),json<{state:string;trace:Step[];workflow?:WorkflowStep[]}>(runPath(run))]);
+    const [current,state] = await Promise.all([json<Session>(sessionPath(id)),json<{state:string;trace:Step[];workflow?:WorkflowStep[];cancel_requested?:boolean}>(runPath(run))]);
     if (session?.id !== id || session?.active_run?.id !== run) return;
+    if (state.cancel_requested) stoppingRun = run;
+    if (!current.active_run && stoppingRun === run) stoppingRun = undefined;
     renderState(current);
     if (current.active_run) {
       const stage = state.trace.at(-1)?.stage;
       byId("chat-status").textContent = stage ? stages[stage] || "执行中…" : "正在等待执行…";
       const activity = document.getElementById("run-activity");
-      const labels = runLabels(state.trace.map(item=>item.stage));
-      if (activity && activity.childElementCount !== labels.length) {
-        activity.replaceChildren(...labels.map(label=>el("li",label)));
-      }
+      if (activity) activity.textContent = stoppingRun === run ? "正在停止，已开始的记录处理完成后退出。"
+        : stage ? stages[stage] || "执行中…" : "正在等待执行…";
       const review = document.getElementById("workflow-live");
       if (review && state.workflow?.length) review.replaceChildren(workflowTable(state.workflow,true));
       if (inspector?.id === run && inspector.pane === "trace") renderTrace(state.trace);
@@ -819,19 +864,23 @@ function pickerRecords() {
   const patients = new Set(session?.patient_ids || []);
   return patients.size ? records.filter(item=>item.subject_id && patients.has(item.subject_id)) : records;
 }
+function matchingRecords(records:Recording[], query:string) {
+  const format = encodingNames.get(query);
+  return records.filter(record => format ? record.format === format :
+    [record.id,record.subject_id,record.acq_date,record.session_id,visits[record.session_id || ""],record.condition,record.group,record.format].some(value=>value?.toLocaleLowerCase().includes(query)));
+}
 function drawPicker(records:Recording[]) {
   const target = byId("case-list");
   target.replaceChildren();
   const query = byId<HTMLInputElement>("case-filter").value.trim().toLocaleLowerCase();
-  const format = encodingNames.get(query);
-  const matches = records.filter(record => format ? record.format === format :
-    [record.id,record.subject_id,record.session_id,visits[record.session_id || ""],record.condition,record.group,record.format].some(value=>value?.toLocaleLowerCase().includes(query)));
+  const matches = matchingRecords(records,query);
+  byId<HTMLButtonElement>("matched-records").disabled = !query || !matches.length || matches.length > 100;
   const visible = matches.slice(0,150);
   byId("case-count").textContent = records.length ? records.length + " 份可用记录" + (query ? `，匹配 ${matches.length} 份` : "") + (visible.length < matches.length ? `，显示前 ${visible.length} 份。可用筛选缩小范围。` : "") : "当前范围没有可用记录。";
   if (visible.length) {
     const table = el("table");
     const head = table.createTHead().insertRow();
-    for (const name of ["选择","受试者","访视","条件","组别","格式"]) {
+    for (const name of ["选择","受试者","采集日","访视","条件","组别","格式","记录编号"]) {
       const th = el("th",name);
       th.scope = "col";
       head.append(th);
@@ -842,7 +891,7 @@ function drawPicker(records:Recording[]) {
       const check = el("input");
       check.type = "checkbox";
       check.checked = picked.has(item.id);
-      check.setAttribute("aria-label","选择 " + displayRecord(item));
+      check.setAttribute("aria-label","选择 " + displayRecord(item) + " " + item.id.slice(0,8));
       check.addEventListener("change",()=> {
         if (check.checked && picked.size >= 100) {
           check.checked = false;
@@ -853,7 +902,7 @@ function drawPicker(records:Recording[]) {
         pickerCount();
       });
       row.insertCell().append(check);
-      for (const value of [item.subject_id || item.id.slice(0,6), item.session_id && (visits[item.session_id] || item.session_id),item.condition,item.group,item.format]) {
+      for (const value of [item.subject_id || item.id.slice(0,6),item.acq_date,item.session_id && (visits[item.session_id] || item.session_id),item.condition,item.group,item.format,item.id.slice(0,8)]) {
         row.insertCell().textContent = value || "未标注";
       }
     }
@@ -862,7 +911,9 @@ function drawPicker(records:Recording[]) {
   pickerCount();
 }
 function pickerCount() {
-  byId("case-selected").textContent = picked.size ? "已选 " + picked.size + " 份"
+  const shown = byId("case-list").querySelectorAll('input:checked').length;
+  const hidden = picked.size - shown;
+  byId("case-selected").textContent = picked.size ? "已选 " + picked.size + " 份" + (hidden > 0 ? "（" + hidden + " 份未显示）" : "")
     : session?.patient_ids?.length ? "所选患者的全部记录" : "全部记录";
   byId<HTMLButtonElement>("copy-records").disabled = copying || !picked.size;
 }
@@ -874,6 +925,7 @@ async function pickerCatalog(refresh=false) {
   byId("case-count").textContent = "正在读取本地目录…";
   byId("case-list").replaceChildren();
   byId<HTMLButtonElement>("apply-selection").disabled = true;
+  byId<HTMLButtonElement>("matched-records").disabled = true;
   try {
     const data = await json<Catalog>(sessionPath(current.id) + "/catalog?revision=" + current.revision + (refresh ? "&refresh=1" : ""));
     if (token !== catalogRevision) return;
@@ -1127,7 +1179,11 @@ narrow.addEventListener("change",()=>sidebar(!narrow.matches));
 patientsDrawer.addEventListener("change",()=>togglePatients(false));
 byId("toggle-sidebar").addEventListener("click",()=> { togglePatients(false); sidebar(document.body.classList.contains("sidebar-closed")); });
 function openPatients() {
-  if (!session?.source) { void openWorkspaces(); return; }
+  if (!session?.source) {
+    if (patientsDrawer.matches) togglePatients(true);
+    void openWorkspaces();
+    return;
+  }
   if (!patientsDrawer.matches) {
     const search = byId<HTMLInputElement>("patient-search");
     (search.disabled ? byId("patient-records") : search).focus();
@@ -1141,8 +1197,13 @@ byId("toggle-patients").addEventListener("click",()=> {
   const open = !document.body.classList.contains("patients-open");
   if (open) openPatients(); else togglePatients(false);
 });
+byId("close-patients").addEventListener("click",()=> {
+  togglePatients(false);
+  byId("toggle-patients").focus();
+});
 byId("patient-search").addEventListener("input",drawPatientList);
 byId("patient-refresh").addEventListener("click",()=>void loadPatients(true));
+byId("patient-workspace").addEventListener("click",()=>void openWorkspaces());
 byId("patient-attach").addEventListener("click",async()=> {
   if (await update("/patients",{patient_ids:[...patientPicks]},"patient-error")) {
     togglePatients(false);
@@ -1164,9 +1225,32 @@ document.addEventListener("keydown",(event)=> {
 });
 byId("new-chat").addEventListener("click",()=>void createSession());
 byId("patient-records").addEventListener("click",chooseCases);
+byId("patient-inventory-report").addEventListener("click",async()=> {
+  if (!session?.source) return;
+  messageAt("patient-error");
+  try {
+    const result = await response(sessionPath(session.id) + "/inventory-report?revision=" + session.revision);
+    const url = URL.createObjectURL(await result.blob());
+    const link = document.createElement("a");
+    link.href = url;
+    const encoded = /filename\*=UTF-8''([^;]+)/i.exec(result.headers.get("Content-Disposition") || "");
+    link.download = encoded ? decodeURIComponent(encoded[1]) : "患者采集资料统计复核报告.docx";
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  } catch (error) { messageAt("patient-error",err(error)); }
+});
 byId("cases-close").addEventListener("click",()=>picker.close());
 byId("case-refresh").addEventListener("click",()=>void pickerCatalog(true));
 byId("case-filter").addEventListener("input",()=>drawPicker(pickerRecords()));
+byId("matched-records").addEventListener("click",()=> {
+  const records = pickerRecords();
+  const query = byId<HTMLInputElement>("case-filter").value.trim().toLocaleLowerCase();
+  const matches = matchingRecords(records,query);
+  if (!query || !matches.length || matches.length > 100) return;
+  picked = new Set(matches.map(record=>record.id));
+  messageAt("case-error");
+  drawPicker(records);
+});
 byId("all-records").addEventListener("click",()=> {
   picked.clear();
   byId<HTMLInputElement>("case-filter").value = "";
@@ -1220,5 +1304,6 @@ async function initialize() {
     if (known) await openSession(known.id); else await createSession();
     if (new URLSearchParams(location.search).get("settings") === "analysis") void openSettings("analysis");
   } catch(error) { messageAt("chat-error",err(error)); }
+  finally { initializing = false; status(); }
 }
 void initialize();

@@ -4,8 +4,8 @@ import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Lock
-from time import sleep
+from threading import Event, Lock
+from time import perf_counter, sleep
 from uuid import uuid4
 
 from flask import Blueprint, abort, current_app, jsonify, request, send_file
@@ -19,9 +19,10 @@ from .demo import demo_catalog
 from .ingest import catalog_summary, ingest_metadata, scan_catalog
 from .model_planner import ChatPlanner, Preference, register_model_settings
 from .patients import patient_catalog
-from .pipeline import execute_pipeline
+from .pipeline import RunCancelled, execute_pipeline
 from .skills import SKILLS
 from .waveform import read_waveforms
+from .word_report import WORD_MIME, render_word_report, word_filename
 from .workflow import review_summary
 from .workspaces import Workspaces, checked_path, register_workspaces
 
@@ -45,6 +46,7 @@ PUBLIC_OUTPUTS = {
     "results.json",
     "trace.json",
     "report.md",
+    "report.docx",
     "statistics.png",
     "statistics.svg",
 }
@@ -65,7 +67,7 @@ def create_blueprint(
     catalog_lock = Lock()
     sources = {}
     run_locations = {}
-    active = set()
+    active = {}
     active_lock = Lock()
     status_lock = Lock()
     registry = Workspaces(root / "workspaces.json", dataset_root, extra_workspaces)
@@ -135,7 +137,7 @@ def create_blueprint(
     def catalog_view(source, refresh=False, *, include_patients=False):
         records, notes = catalog(source, refresh)
         return jsonify(
-            records=[record.public() for record in records],
+            records=[{**record.public(), "acq_date": record.acq_date} for record in records],
             summary=catalog_summary(records),
             notes=notes,
             **({"patients": patient_catalog(records)} if include_patients else {}),
@@ -165,7 +167,8 @@ def create_blueprint(
             {name: contract.describe() for name, contract in TOOL_CONTRACTS.items()}
         )
 
-    def perform(run_id, output_dir, instruction, config, records, approved):
+    def perform(run_id, output_dir, instruction, config, records, approved, stop, queued_at):
+        queue_ms = round((perf_counter() - queued_at) * 1000)
         trace = []
         steps = (approved or {}).get("steps", [])
         reviews = review_summary(steps, [])
@@ -178,6 +181,7 @@ def create_blueprint(
             persist(
                 run_id,
                 state="running",
+                queue_ms=queue_ms,
                 trace=trace,
                 workflow=reviews,
             )
@@ -191,13 +195,21 @@ def create_blueprint(
                 update,
                 planner,
                 approved=approved,
+                report_planner=chat_planner if approved else None,
+                cancelled=stop.is_set,
             )
             persist(
                 run_id,
                 state=outcome["state"],
+                queue_ms=queue_ms,
+                timing_ms=outcome["timing_ms"],
                 trace=trace,
                 workflow=outcome["workflow"],
             )
+        except RunCancelled:
+            persist(run_id, state="cancelled", queue_ms=queue_ms, trace=trace,
+                    workflow=review_summary(steps, trace, final=True),
+                    error="分析已停止。可以修改参数或重新运行。")
         except Exception:
             persist(
                 run_id,
@@ -209,7 +221,7 @@ def create_blueprint(
             current_app.logger.exception("Local analysis failed")
         finally:
             with active_lock:
-                active.discard(run_id)
+                active.pop(run_id, None)
 
     def enqueue(source, instruction, config, selected, *, approved=None):
         if len(selected) > 100:
@@ -225,15 +237,29 @@ def create_blueprint(
             persist(
                 run_id, state="pending", trace=[], workflow=review_summary(steps, [])
             )
-            active.add(run_id)
+            stop = Event()
+            queued_at = perf_counter()
             app = current_app._get_current_object()
 
             def execute():
                 with app.app_context():
-                    perform(run_id, output_dir, instruction, config, selected, approved)
+                    perform(run_id, output_dir, instruction, config, selected, approved, stop, queued_at)
 
-            queue.submit(execute)
+            active[run_id] = (stop, queue.submit(execute))
         return run_id
+
+    def cancel_run(run_id):
+        with active_lock:
+            entry = active.get(run_id)
+            if entry is None:
+                return False
+            stop, future = entry
+            stop.set()
+            if future.cancel():
+                persist(run_id, state="cancelled", trace=[], workflow=[],
+                        error="排队任务已取消。可以修改参数或重新运行。")
+                active.pop(run_id, None)
+            return True
 
     @api.post("/runs")
     def start():
@@ -256,7 +282,10 @@ def create_blueprint(
         state = read_status(path)
         if state["state"] in {"pending", "running"}:
             with active_lock:
-                if str(run_id) not in active:
+                entry = active.get(str(run_id))
+                if entry:
+                    state["cancel_requested"] = entry[0].is_set()
+                else:
                     state = read_status(path)
                     if state["state"] in {"pending", "running"}:
                         state.update(
@@ -296,6 +325,20 @@ def create_blueprint(
         ):
             abort(404)
         file = run_file(run_id, name)
+        if name == "report.docx":
+            result = result_for(run_id)
+            if result is not None:
+                filename = word_filename(result, run_id)
+                named = run_file(run_id, filename)
+                if named.is_file() or file.is_file():
+                    return send_file(
+                        named if named.is_file() else file,
+                        mimetype=WORD_MIME, as_attachment=True, download_name=filename,
+                    )
+                return send_file(
+                    render_word_report(result, str(run_id), result.get("record_dates")),
+                    mimetype=WORD_MIME, as_attachment=True, download_name=filename,
+                )
         if not file.is_file():
             abort(404)
         attachment = name != "results.json" and file.suffix != ".png"
@@ -321,6 +364,7 @@ def create_blueprint(
         enqueue,
         status_for,
         result_for,
+        cancel_run=cancel_run,
         model=chat_planner,
         registry=registry,
     )

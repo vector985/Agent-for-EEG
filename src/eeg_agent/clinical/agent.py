@@ -33,7 +33,7 @@ TERMS = {
     "compute_psd": r"频段|功率|功率谱|频谱|\bpsd\b",
     "compute_erp": r"(?<![A-Za-z])erp(?![A-Za-z])|事件相关电位|波幅|潜伏期",
     "compute_timefreq_erd_ers": r"(?<![A-Za-z])er[ds](?![A-Za-z])|时频|去同步|事件相关同步|同步化",
-    "compute_connectivity": r"连接|相干|\bcoherence\b|\bplv\b|\bwpli\b",
+    "compute_connectivity": r"连接|相干|相位锁定|加权相位滞后|\bcoherence\b|\bplv\b|\bwpli\b",
     "compute_lateralization": r"侧化|不对称|\bbsi\b|\bli\b",
 }
 BAND_NAMES = {
@@ -57,6 +57,41 @@ def _window(text, label):
         text,
     )
     return (float(match[1]), float(match[2])) if match else None
+
+
+BASELINE_WINDOW = r"基准窗|基线窗|基准|基线|\bbaseline\b"
+ANALYSIS_WINDOW = r"分析窗|\banalysis\b"
+EVENT_WINDOW_MENTION = re.compile(rf"{BASELINE_WINDOW}|{ANALYSIS_WINDOW}", re.IGNORECASE)
+
+
+def event_windows(text):
+    """Read explicitly named, event-relative windows without changing the record crop."""
+    number = r"([+−-]?(?:\d+(?:\.\d*)?|\.\d+))"
+    unit = r"(?:秒(?:钟)?|s)"
+
+    def named(label):
+        bracket = _window(text, rf"(?:{label})")
+        if bracket is not None:
+            return bracket
+        match = re.search(
+            rf"(?:{label})\s*(?:设为|改为|用|为|采用)?\s*[:：]?\s*(?:从\s*)?"
+            rf"{number}\s*(?:{unit})?\s*(?:到|至|~|～|—|–|\bto\b)\s*{number}\s*{unit}(?![A-Za-z])",
+            text, re.IGNORECASE,
+        )
+        return tuple(float(value.replace("−", "-")) for value in match.groups()) if match else None
+
+    baseline, analysis = named(BASELINE_WINDOW), named(ANALYSIS_WINDOW)
+    if baseline is None and re.search(BASELINE_WINDOW, text, re.IGNORECASE):
+        event = r"(?:事件|刺激|提示|触发)"
+        before = re.search(
+            rf"{event}(?:开始|出现)?前\s*(\d+(?:\.\d+)?|\.\d+)\s*{unit}"
+            rf"(?:\s*(?:到|至)\s*{event}(?:开始|出现|时刻|时))?"
+            rf"\s*(?=$|[，,。；;]|(?:作为|用作|做|当作|为)\s*(?:基线|基准))",
+            text, re.IGNORECASE,
+        )
+        if before:
+            baseline = (-float(before[1]), 0.0)
+    return baseline, analysis
 
 
 def local_suggestion(instruction, models, event_labels):
@@ -114,6 +149,11 @@ def local_suggestion(instruction, models, event_labels):
 
 def route(instruction, config, eegs, planner=None):
     text = instruction.strip()
+    if config.quality_only:
+        return config.model_copy(update={
+            "features": [], "protocol": config.protocol or ProtocolConfig(),
+            "statistics": None, "fallback": False,
+        }), [], "local_rules"
     notes = []
     features = list(config.features)
     labels = {e.label for eeg in eegs for e in eeg.events}
@@ -250,12 +290,13 @@ def route(instruction, config, eegs, planner=None):
                 "custom",
             )
             try:
+                baseline, analysis = event_windows(text)
                 protocol = ProtocolConfig(
                     mode="event_locked",
                     alignment=role,
                     event_labels=detected_labels,
-                    baseline_window=_window(text, r"(?:基准窗|基线窗|baseline)"),
-                    analysis_window=_window(text, r"(?:分析窗|analysis)") or (0, 2),
+                    baseline_window=baseline,
+                    analysis_window=analysis or (0, 2),
                 )
             except ValidationError:
                 notes.append("指令里的分析窗或基准窗不合法。请在协议面板核对输入。")

@@ -11,6 +11,21 @@ from .contracts import ClinicalError
 from .protocol import condition_counts, unique_samples
 
 
+def _raw_channel_quality(x_uv):
+    """Adapted from EEGAgentBenchmark compute_signal_quality.py (Apache-2.0).
+
+    Input is canonical µV. Extrema occupancy describes the observed range,
+    which may differ from the amplifier rails.
+    """
+    if not x_uv.size or not np.all(np.isfinite(x_uv)):
+        return {"rms_uv": None, "flat_ratio": None, "extrema_ratio": None}
+    dx = np.diff(x_uv)
+    flat_ratio = float(np.mean(np.abs(dx) < 0.1)) if dx.size else None
+    sat_ratio = float(np.mean((x_uv == x_uv.max()) | (x_uv == x_uv.min())))
+    rms = float(np.sqrt(np.mean(x_uv ** 2)))
+    return {"rms_uv": rms, "flat_ratio": flat_ratio, "extrema_ratio": sat_ratio}
+
+
 def _line_ratio(values, sfreq, hz):
     if hz is None or hz + 4 >= sfreq / 2 or values.shape[-1] < 2 * sfreq:
         return None
@@ -164,6 +179,10 @@ def preprocess(eeg, config):
         reference=reference,
     )
     return updated, {
+        "raw_signal_quality": [
+            {"channel": eeg.channels[index], **_raw_channel_quality(eeg.data_uv[index])}
+            for index in original
+        ],
         "raw_channels": len(original),
         "retained_channels": len(keep),
         "interpolated_channels": len(restored),
@@ -197,11 +216,17 @@ def _refine_peak(values, channel, start, sfreq, threshold):
     }
 
 
-def audit_epochs(eeg, plan, config, channel_audit):
+def audit_epochs(eeg, plan, config, channel_audit, *, analysis_channels=None):
     eog = [i for i, kind in enumerate(eeg.channel_types) if kind == "eog"]
     channels = [i for i, kind in enumerate(eeg.channel_types) if kind == "eeg"]
+    requested = set(analysis_channels or ())
+    focused = [index for index in channels if eeg.channels[index] in requested]
+    scoped = config.artifact_scope == "analysis_channels" and bool(focused) and len(focused) < len(channels)
+    tested = focused if scoped else channels
+    tested_positions = [channels.index(index) for index in tested]
     all_excluded = list(plan.rejected)
     retained = []
+    off_target = []
     annotations = [
         item for item in eeg.events if item.label.upper().startswith(("BAD", "EDGE"))
     ]
@@ -231,14 +256,29 @@ def audit_epochs(eeg, plan, config, channel_audit):
             if threshold is None:
                 continue
             amplitudes = np.ptp(local, axis=1)
-            index = int(np.argmax(amplitudes))
+            spatial = scoped and indexes is channels
+            exceeded = np.flatnonzero(amplitudes > threshold)
+            broad = spatial and 2 * len(exceeded) >= len(channels)
+            positions = tested_positions if spatial and not broad else list(range(len(indexes)))
+            index = positions[int(np.argmax(amplitudes[positions]))]
             if amplitudes[index] > threshold:
                 channel = eeg.channels[indexes[index]]
                 reason = f"{channel} {label}峰峰值 {amplitudes[index]:.1f} µV > {threshold:g} µV"
+                if broad:
+                    reason += f"。广泛污染，{len(exceeded)}/{len(channels)} 个 EEG 导联超阈。"
                 if stop - start > round(eeg.sfreq):
                     refinement = _refine_peak(
                         local[index], channel, start, eeg.sfreq, threshold
                     )
+            elif spatial and len(exceeded):
+                off_target.append({
+                    "trial": segment.id,
+                    "start_s": start / eeg.sfreq, "end_s": stop / eeg.sfreq,
+                    "channels": [
+                        {"channel": eeg.channels[channels[i]], "peak_to_peak_uv": float(amplitudes[i])}
+                        for i in exceeded
+                    ],
+                })
         if reason:
             all_excluded.append(
                 {
@@ -265,6 +305,14 @@ def audit_epochs(eeg, plan, config, channel_audit):
         "retained_duration_s": unique_samples(retained) / eeg.sfreq,
         "candidate_duration_s": unique_samples(plan.segments) / eeg.sfreq,
         "trial_exclusions": all_excluded,
+        "artifact_audit": {
+            "scope": "analysis_channels" if scoped else "all_eeg",
+            "tested_eeg_channels": [eeg.channels[index] for index in tested],
+            "eog_channels": [eeg.channels[index] for index in eog],
+            "threshold_uv": config.artifact_peak_to_peak_uv,
+            "widespread_fraction": 0.5 if scoped else None,
+            "retained_with_off_target_artifact": off_target,
+        },
         "condition_counts": condition_counts(retained),
         "warnings": notices,
         "min_valid_trials": plan.config.min_valid_trials,

@@ -84,8 +84,23 @@ def epoch_recording(eeg, config):
         ]
         if selected.difference(item.label for item in matching):
             warnings.append("当前记录中缺少部分已选事件标签。")
+        conditions_by_anchor = {}
+        for item in matching:
+            conditions_by_anchor.setdefault(samples(item.onset_s), set()).add(item.condition or item.label)
+        seen = set()
         for item in matching:
             anchor = samples(item.onset_s)
+            if anchor in seen:
+                continue
+            seen.add(anchor)
+            if len(conditions_by_anchor[anchor]) > 1:
+                rejected.append({
+                    "trial": len(proposed) + len(rejected) + 1,
+                    "label": item.label,
+                    "start_s": anchor / eeg.sfreq,
+                    "reason": "同一事件起点对应不同实验条件，请核对事件标注",
+                })
+                continue
             start, stop = (anchor + samples(value) for value in config.analysis_window)
             baseline = (
                 tuple(anchor + samples(value) for value in config.baseline_window)

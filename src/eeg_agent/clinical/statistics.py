@@ -1,6 +1,7 @@
 """Subject-level inference and auditable statistics figures."""
 
 from collections import defaultdict
+from datetime import datetime
 from math import sqrt
 
 import matplotlib
@@ -11,6 +12,7 @@ from matplotlib import pyplot as plt
 from scipy import special, stats
 
 from .contracts import ClinicalError
+from .skills import BEIJING
 
 DEFAULT_OUTCOME = {
     "compute_psd": "relative_power",
@@ -120,6 +122,48 @@ def clinical_statistics(observations, config, records):
     if len(units) > 1:
         raise ClinicalError("比较对象的指标单位不同")
     unit = next(iter(units), None)
+    comparison_exclusions = {}
+    if config.design == "paired_visit":
+        dates = defaultdict(lambda: defaultdict(set))
+        today = datetime.now(BEIJING).date().isoformat()
+        for record in records:
+            if record.get("subject_id") and record.get("session_id") in config.levels:
+                dates[record["subject_id"]][record["session_id"]].add(record.get("acq_date"))
+        for patient, levels in dates.items():
+            before, after = levels[first], levels[second]
+            if not before or not after:
+                continue
+            if None in before | after or len(before) != 1 or len(after) != 1:
+                comparison_exclusions[patient] = "采集日期缺失或一个访视对应多个日期"
+            elif not next(iter(before)) < next(iter(after)) <= today:
+                comparison_exclusions[patient] = "基线和随访日期顺序不成立或晚于今天"
+        for row in candidates:
+            if row["subject_id"] not in dates:
+                comparison_exclusions[row["subject_id"]] = "缺少可核对的访视日期"
+        candidates = [row for row in candidates if row["subject_id"] not in comparison_exclusions]
+
+    compatible = defaultdict(list)
+    removed = []
+    for row in candidates:
+        reference = row.get("reference") or ""
+        condition = row.get("condition") or ""
+        if not reference or reference.startswith("未标注") or not condition or condition == "未标注":
+            reason = "记录缺少经登记的采集条件或参考方式"
+            comparison_exclusions[row["subject_id"]] = reason
+            item = {"subject_id": row["subject_id"], "recording_id": row["recording_id"],
+                    "level": row[dimension], "reason": reason}
+            if item not in removed:
+                removed.append(item)
+        else:
+            compatible[row["recording_id"]].append(row)
+    signatures = {(frozenset(r["reference"] for r in rows),
+                   frozenset(r["condition"] for r in rows) if dimension != "condition" else None)
+                  for rows in compatible.values()}
+    candidates = [row for rows in compatible.values() for row in rows]
+    if len(signatures) > 1:
+        for row in candidates:
+            comparison_exclusions[row["subject_id"]] = "比较范围内采集条件或参考方式不一致，请先限定可比记录"
+        candidates = []
     per_record = defaultdict(lambda: defaultdict(list))
     for row in candidates:
         key = row["subject_id"], row[dimension], row["recording_id"]
@@ -131,7 +175,6 @@ def clinical_statistics(observations, config, records):
             *(set(channels) for channels in per_record.values())
         )
     grouped = defaultdict(list)
-    removed = []
     for (subject, level, recording), channels in per_record.items():
         if not selected or not selected.issubset(channels):
             removed.append(
@@ -199,6 +242,12 @@ def clinical_statistics(observations, config, records):
             for subject in sorted(conflicts)
         ]
     described = {item["subject_id"] for item in excluded}
+    # Prefer the specific comparison veto over the generic missing-level explanation.
+    excluded = [item for item in excluded if item["subject_id"] not in comparison_exclusions]
+    excluded.extend({"subject_id": subject, "reason": reason}
+                    for subject, reason in sorted(comparison_exclusions.items())
+                    if subject not in {s for s, _ in data_a + data_b})
+    described.update(comparison_exclusions)
     excluded.extend(
         {"subject_id": subject, "reason": "无符合指标、水平、窗数及通道条件的结果"}
         for subject in sorted(stated_subjects - set(left) - set(right) - described)
@@ -222,6 +271,8 @@ def clinical_statistics(observations, config, records):
             if paired
             else "至少一组没有可用患者数据，本次无法进行组间比较。"
         )
+        if comparison_exclusions:
+            warning += "请先核对日期、采集条件和参考方式，详见排除明细。"
     elif not enough:
         warning = "可比较的患者数不足，当前样本只支持描述性比较。"
     elif p is None:

@@ -1,0 +1,36 @@
+MIT License
+
+Copyright (c) 2026 The CogEEGAgent Authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+----------------------------------------------------------------------------
+This MIT license covers the CogEEGAgent source code only.
+
+The EEG datasets used by this project are NOT redistributed here and retain
+their own licenses:
+  - ERP CORE ERN/MMN/N170/P3 (Kappenman & Luck, 2021),
+    official OSF repository https://osf.io/thsqg/          - CC BY 4.0
+  - EEGBCI / PhysioNet (Schalk et al., 2004)              - ODC-By 1.0
+  - SSVEP: Nakanishi et al. (2015), via MOABB Nakanishi2015 - per original dataset
+  - Cross-dataset: OpenNeuro ds003061 (auditory oddball)  - per OpenNeuro (see dataset)
+  - MNE sample dataset (Gramfort et al., 2013)            - BSD-3-Clause
+
+The CogEEGBench task definitions (data/benchmark/) are released under
+CC BY 4.0.

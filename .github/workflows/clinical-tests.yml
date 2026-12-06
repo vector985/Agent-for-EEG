@@ -1,0 +1,33 @@
+name: Clinical workbench tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - run: python -m pip install ".[web]"
+      - run: python -m unittest discover -s tests -v
+      - run: npm test
+      - run: npm install --no-save --package-lock=false playwright
+      - run: npx playwright install --with-deps chromium
+      - name: Exercise the clinical workflow with synthetic records
+        run: |
+          PYTHONPATH=src python -m eeg_agent.web --offline --port 8780 --run-dir runs/ci --dataset fixtures/ci &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --fail --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:8780/ > /dev/null
+          node benchmarks/doctor_ui.mjs http://127.0.0.1:8780/
