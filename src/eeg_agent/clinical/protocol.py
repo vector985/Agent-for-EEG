@@ -1,6 +1,8 @@
 """Four typed epoching modes on a common sample grid."""
 
+from bisect import bisect_right
 from collections import Counter
+from itertools import pairwise
 from dataclasses import dataclass
 
 from .contracts import ClinicalError, ProtocolConfig
@@ -38,6 +40,10 @@ def event_labels(record, config):
     )
 
 
+def sample_spans(lower, upper, boundaries):
+    return pairwise((lower, *(point for point in boundaries if lower < point < upper), upper))
+
+
 def epoch_recording(eeg, config):
     maximum = eeg.data_uv.shape[-1]
     samples = lambda seconds: round(seconds * eeg.sfreq)
@@ -50,6 +56,7 @@ def epoch_recording(eeg, config):
     rejected = []
     warnings = []
     default_condition = eeg.record.condition or "未标注"
+    boundaries = eeg.sample_breaks
 
     def append(start, stop, condition, label=None, anchor=None, baseline=None):
         number = len(proposed) + len(rejected) + 1
@@ -70,6 +77,11 @@ def epoch_recording(eeg, config):
                     "reason": "分析窗或基准窗超出记录边界，或短于一个采样点",
                 }
             )
+        elif bisect_right(boundaries, begin) != bisect_right(boundaries, end - 1):
+            rejected.append({
+                "trial": number, "label": label, "start_s": begin / eeg.sfreq,
+                "reason": "分析窗或基准窗跨越原始试次或源记录断点",
+            })
         else:
             proposed.append(span)
 
@@ -154,10 +166,11 @@ def epoch_recording(eeg, config):
             if config.mode == "resting"
             else default_condition
         )
-        for start in range(lower, upper - window + 1, hop):
-            append(start, start + window, condition)
-        if upper - lower < window:
-            warnings.append("记录短于指定窗长。")
+        for begin, end in sample_spans(lower, upper, boundaries):
+            for start in range(begin, end - window + 1, hop):
+                append(start, start + window, condition)
+        if not proposed:
+            warnings.append("连续采样区段短于指定窗长。" if boundaries else "记录短于指定窗长。")
     if len(proposed) < config.min_valid_trials:
         warnings.append(
             f"切窗仅得到 {len(proposed)} 段，低于最低有效数 {config.min_valid_trials}。"

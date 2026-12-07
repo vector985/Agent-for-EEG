@@ -1,13 +1,22 @@
 """Bounded skills for ordinary dialogue and evidence-based EEG workflows."""
 
+import json
 import operator
 import re
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from hashlib import sha256
+
+from .contracts import TOOL_CONTRACTS
 
 from .ingest import ingest_metadata
 
+# Bump the skill version when its routing, inputs or execution policy changes.
 SKILLS = {
     "utility": {
+        "version": "1.0.0",
+        "effects": "none",
+        "tools": [],
         "name": "日常问答",
         "input": "日期、时间、问候或基本算式",
         "time": "当前",
@@ -15,6 +24,9 @@ SKILLS = {
         "mode": "answer",
     },
     "knowledge": {
+        "version": "1.0.0",
+        "effects": "none",
+        "tools": [],
         "name": "脑电概念",
         "input": "EEG、PSD、ERP、ERD/ERS 等方法概念",
         "time": "无",
@@ -22,6 +34,9 @@ SKILLS = {
         "mode": "answer",
     },
     "catalog": {
+        "version": "1.2.0",
+        "effects": "read_workspace",
+        "tools": [],
         "name": "目录盘点",
         "input": "工作区及记录索引",
         "time": "完整记录范围",
@@ -29,6 +44,9 @@ SKILLS = {
         "mode": "read",
     },
     "coverage": {
+        "version": "1.0.0",
+        "effects": "read_workspace",
+        "tools": [],
         "name": "访视覆盖",
         "input": "受试者、访视与分组登记",
         "time": "访视",
@@ -36,6 +54,9 @@ SKILLS = {
         "mode": "read",
     },
     "perception": {
+        "version": "1.1.0",
+        "effects": "read_workspace",
+        "tools": ["ingest_recording"],
         "name": "记录感知",
         "input": "选定记录的文件头及标注",
         "time": "全段时长和标注事件",
@@ -43,6 +64,9 @@ SKILLS = {
         "mode": "read",
     },
     "exploration": {
+        "version": "1.2.0",
+        "effects": "write_managed_artifacts",
+        "tools": list(TOOL_CONTRACTS),
         "name": "信号探索",
         "input": "指定记录、导联、指标和切窗",
         "time": "连续、滑窗或事件对齐",
@@ -50,6 +74,9 @@ SKILLS = {
         "mode": "compute",
     },
     "quality": {
+        "version": "1.0.0",
+        "effects": "read_run",
+        "tools": ["preprocess", "audit_epochs"],
         "name": "技术质控",
         "input": "质控规则、排除区间和导联",
         "time": "原分析窗与细查时间窗",
@@ -57,6 +84,9 @@ SKILLS = {
         "mode": "read",
     },
     "report": {
+        "version": "1.0.0",
+        "effects": "read_run",
+        "tools": [],
         "name": "证据报告",
         "input": "已完成的本地分析与复现配置",
         "time": "原运行范围",
@@ -64,6 +94,22 @@ SKILLS = {
         "mode": "read",
     },
 }
+
+
+@lru_cache(maxsize=len(SKILLS))
+def _skill_digest(name):
+    spec = SKILLS[name]
+    definition = {**spec, "contracts": {
+        tool: TOOL_CONTRACTS[tool].describe() for tool in spec["tools"]
+    }}
+    return sha256(json.dumps(definition, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def skill_snapshot(name):
+    if name not in SKILLS:
+        return None
+    return {"id": name, "version": SKILLS[name]["version"], "digest": _skill_digest(name)}
+
 
 BEIJING = timezone(timedelta(hours=8))
 CALENDAR = re.compile(

@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
+from zipfile import BadZipFile
 from threading import RLock
 from uuid import uuid4
 
@@ -13,6 +14,7 @@ from pydantic import ConfigDict, Field, ValidationError
 from ..engine import encode, write_atomic
 from .contracts import ClinicalError, Params
 from .ingest import MANAGED_DIRECTORY, recording_files
+from .mat_eeg import read_hs_member
 
 
 def checked_path(path):
@@ -115,7 +117,14 @@ class Workspaces:
     def copy_records(self, key, records):
         root = self.managed(key, "fixtures") if key == "demo" else self.input_root(key)
         destination = self.managed(key, "copies", create=True)
-        files = {path for record in records for path in recording_files(record)}
+        files = set()
+        members = set()
+        for record in records:
+            paths = recording_files(record)
+            if record.archive_member:
+                members.add((record.path, record.archive_member))
+                paths = paths[1:]
+            files.update(paths)
         identifier = uuid4().hex
         try:
             with TemporaryDirectory(prefix=".copy-", dir=destination) as stage:
@@ -124,10 +133,16 @@ class Workspaces:
                     target = Path(stage) / path.relative_to(root)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     copyfile(path, target)
+                for archive, member in sorted(members):
+                    checked_path(archive)
+                    payload = read_hs_member(archive, member)
+                    target = Path(stage) / archive.relative_to(root) / member
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(payload)
                 Path(stage).rename(checked_path(destination / identifier))
-        except OSError as exc:
+        except (OSError, BadZipFile, KeyError) as exc:
             raise ClinicalError("记录副本未保存，请检查源文件和磁盘空间。") from exc
-        return {"files": len(files), "folder": f"{MANAGED_DIRECTORY}/copies/{identifier}"}
+        return {"files": len(files) + len(members), "folder": f"{MANAGED_DIRECTORY}/copies/{identifier}"}
 
     def list(self):
         with self.lock:

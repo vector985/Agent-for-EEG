@@ -12,6 +12,8 @@ from .ingest import ingest_metadata, ingest_recording
 from .protocol import EpochPlan, epoch_recording
 from .qc import audit_epochs, preprocess
 from .report_profiles import TITLES
+from .skill_evidence import run_evidence
+from .skills import skill_snapshot
 from .statistics import clinical_statistics, plot_statistics
 from .waveform import write_waveforms
 from .word_report import save_word_report, select_word_fields, word_filename
@@ -71,6 +73,8 @@ def _snapshot(eeg, config):
             "channels": eeg.channels,
             "reference": eeg.reference,
             "event_count": len(eeg.events),
+            **({"source_unit": eeg.source_unit} if eeg.source_unit else {}),
+            **({"boundary_samples": list(eeg.sample_breaks)} if eeg.sample_breaks else {}),
         },
         "requested_protocol": config.protocol.model_dump(mode="json"),
     }
@@ -100,11 +104,6 @@ def _run_features(
         _trace_record(trace, "validate_contract", "checking", detail, eeg.record)
         try:
             result = FEATURE_TOOLS[name](eeg, segments, protocol, params)
-            rows = result["rows"]
-            if not rows or any(
-                not isfinite(row["value"]) or not row["unit"] for row in rows
-            ):
-                raise ClinicalError("指标缺少有效数值或单位，需复核。")
         except ClinicalError as exc:
             skipped[name] = str(exc)
             _trace_record(
@@ -115,6 +114,13 @@ def _run_features(
                 eeg.record,
             )
             _review(trace, step, "skipped", str(exc), eeg.record)
+            continue
+        rows = result["rows"]
+        if not rows or any(not isfinite(row["value"]) or not row["unit"] for row in rows):
+            reason = "指标缺少有效数值或单位，需复核。"
+            skipped[name] = reason
+            _trace_record(trace, "compute_feature", "invalid", {"tool": name, "reason": reason}, eeg.record)
+            _review(trace, step, "skipped", reason, eeg.record)
         else:
             result["protocol_mode"] = protocol.mode
             result["qc_condition_counts"] = audit["condition_counts"]
@@ -437,6 +443,7 @@ def execute_pipeline(
         "schema_version": 1,
         "generated_at": utc_now(),
         "software": VERSION,
+        "skill_snapshot": (approved or {}).get("skill_snapshot") or skill_snapshot("exploration"),
         "routing": routing,
         "instruction": instruction,
         "requested_config": requested.model_dump(mode="json"),
@@ -520,6 +527,7 @@ def execute_pipeline(
     payload["workflow"] = review_summary(
         workflow_steps(config.model_dump(), DISPLAY), log, final=True
     )
+    payload["skill_evidence"] = run_evidence(payload["state"], log, snapshot["skill_snapshot"])
     _write(output, "trace.json", log)
     _write(output, "results.json", payload)
     return payload
@@ -573,6 +581,7 @@ def _analyze_stats(settings, analyzed, records, output, notes, trace, *, pairing
                 "comparison": item["comparison"],
                 "band": item["band"],
                 "n": item["effective_counts"],
+                "effective_subjects": item["effective_subjects"],
                 "effect": item["effect"],
                 "effect_ci95": item["effect_ci95"],
                 "p_adjusted": item.get("p_adjusted"),

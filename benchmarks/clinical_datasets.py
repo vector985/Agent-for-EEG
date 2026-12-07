@@ -6,17 +6,18 @@ import json
 import shutil
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import perf_counter
+from time import perf_counter, sleep
 from zipfile import BadZipFile, ZipFile
 
 import numpy as np
 import pyedflib
-from scipy.io import whosmat
+from scipy.io import loadmat, whosmat
 
-from eeg_agent.clinical.contracts import PipelineConfig, ProtocolConfig, StatsConfig
+from eeg_agent.clinical.contracts import ERPConfig, PipelineConfig, ProtocolConfig, PSDConfig, StatsConfig
 from eeg_agent.clinical.demo import demo_catalog
 from eeg_agent.clinical.ingest import ingest_recording, scan_catalog
 from eeg_agent.clinical.pipeline import execute_pipeline
@@ -34,6 +35,10 @@ CLIP_SECONDS = 120
 
 class Gap(Exception):
     """The current app lacks a capability verified as absent by a case."""
+
+
+class RoutingMismatch(AssertionError):
+    """The local route differs from the registered task expectation."""
 
 
 def read_tsv(path):
@@ -177,6 +182,8 @@ def date_workspace(dest, seed):
                 "subject_id": row.subject_id,
                 "session_id": row.session_id,
                 "event_roles": row.event_roles,
+                "condition": row.condition,
+                "reference": row.reference,
                 "acq_date": acquired,
                 "date_source": "synthetic date boundary fixture",
             }
@@ -254,20 +261,146 @@ def assess_wang(public):
     return rows
 
 
-def check_hs_ingestion(public):
-    actual, _ = scan_catalog(public / HS)
-    if not actual:
-        raise Gap("HS ZIP 内的分试次 MAT 无法通过当前 EDF/BDF/BrainVision 读取入口。")
-    assert len({row.subject_id for row in actual if row.subject_id}) == 14
-    return {"records": len(actual)}
+MAT_FEATURES = ["compute_psd", "compute_erp", "compute_timefreq_erd_ers"]
 
 
-def check_wang_ingestion(public):
-    actual, _ = scan_catalog(public / WANG / "extracted")
-    if not actual:
-        raise Gap("Wang 的 MATLAB v7.3/EEGLAB 数据需要本地读取适配器。")
-    assert {row.session_id for row in actual} >= {"pre", "post", "follow"}
-    return {"records": len(actual)}
+def run_mat_workbench(output, workspace, records, baseline):
+    channels = ["C3", "C4"]
+    config = PipelineConfig(
+        protocol=ProtocolConfig(
+            mode="event_locked", alignment="stimulus_onset",
+            baseline_window=baseline, analysis_window=(0, 2),
+        ),
+        features=MAT_FEATURES, fallback=False,
+        psd=PSDConfig(channels=channels), erp=ERPConfig(channels=channels),
+    )
+    client = create_app(output / "runtime", workspace, offline=True).test_client()
+    ids = {record.id for record in records}
+    catalog = client.get(API + "/catalog?source=real").get_json()
+    assert ids == {row["id"] for row in catalog["records"]}
+    assert all(row["format"] == "MAT" for row in catalog["records"])
+    for record in records:
+        response = client.get(API + f"/recordings/{record.id}?source=real")
+        assert response.status_code == 200, response.get_json()
+        metadata = response.get_json()
+        assert metadata["signal_unit"] == "µV" and metadata["boundary_samples"], metadata
+        assert set(channels) <= set(metadata["channels"]) and metadata["reference"], metadata
+    response = client.post(API + "/runs", headers=ORIGIN, json={
+        "source": "real", "record_ids": sorted(ids), "config": config.model_dump(mode="json"),
+    })
+    assert response.status_code == 202, response.get_json()
+    path = API + "/runs/" + response.get_json()["id"]
+    deadline = perf_counter() + 60
+    while True:
+        status = client.get(path).get_json()
+        if status["state"] not in {"pending", "running"} or perf_counter() >= deadline:
+            break
+        sleep(0.1)
+    assert status["state"] in {"complete", "needs_review"}, status.get("error", status["state"])
+    with client.get(path + "/files/results.json") as response:
+        assert response.status_code == 200
+        result = response.get_json()
+    assert {row["id"] for row in result["records"]} == ids
+    report = {}
+    for record in result["records"]:
+        qc = record["qc"]
+        snapshot = record["snapshot"]
+        assert len(snapshot["record_sha256"]) == 64
+        assert qc["source_blocks"] == len(snapshot["canonical"]["boundary_samples"]) + 1
+        assert qc["raw_trials"] == qc["retained_trials"] + len(qc["trial_exclusions"]), qc
+        assert qc["line_noise"]["notch_applied"] and qc["raw_channels"] == qc["retained_channels"]
+        assert all(
+            np.isfinite(value["value"]) and value["unit"]
+            for feature in record["features"].values() for value in feature["rows"]
+        ), record["skipped"]
+        report[f"{record['subject_id']}/{record['session_id']}"] = {
+            "source_sha256": snapshot["record_sha256"],
+            "source_unit": snapshot["canonical"]["source_unit"],
+            "channels": qc["retained_channels"],
+            "candidate_trials": qc["raw_trials"],
+            "retained_trials": qc["retained_trials"],
+            "condition_counts": qc["condition_counts"],
+            "results": {key: len(value["rows"]) for key, value in record["features"].items()},
+            "skipped": record["skipped"],
+        }
+    for name in ("trace.json", "report.md", "report.docx"):
+        with client.get(path + "/files/" + name) as response:
+            assert response.status_code == 200 and response.get_data(), name
+    preview = client.get(path + f"/waveform/{records[0].id}?channel=C3&start_s=8&span_s=5")
+    assert preview.status_code == 200 and preview.get_json()["processed"]
+    return {
+        "state": result["state"], "visits": report, "execution_evidence": result["skill_evidence"],
+        "run": str(workspace / "EEGAGENT" / "runs" / path.rsplit("/", 1)[-1]),
+    }
+
+
+def check_hs_ingestion(public, output):
+    source = public / HS
+    original, _ = scan_catalog(source)
+    assert len(original) == 1169
+    assert len({row.subject_id for row in original}) == 14
+    assert len({(row.subject_id, row.session_id) for row in original}) == 278
+    workspace = output / "hs-mat"
+    workspace.mkdir(parents=True)
+    selected = [
+        row for row in original if row.subject_id in {"sub-01", "sub-02", "sub-03"}
+        and row.session_id in {"ses-01", "ses-02"} and "_run-01_" in row.archive_member
+    ]
+    assert len(selected) == 6
+    hashes = {}
+    with ZipFile(selected[0].path) as archive, ZipFile(workspace / "sourcedata_v6.zip", "w") as subset:
+        for row in selected:
+            member = archive.read(row.archive_member)
+            subset.writestr(row.archive_member, member)
+            hashes[f"{row.subject_id}/{row.session_id}"] = sha256(member).hexdigest()
+    with ZipFile(selected[0].path) as archive:
+        reference = loadmat(BytesIO(archive.read(selected[0].archive_member)), variable_names=["EEGdata"])["EEGdata"]
+    sample = ingest_recording(selected[0])
+    np.testing.assert_allclose(sample.data_uv[:, [0, 4352]], reference[:, 0, :2] * 1e6)
+    assert sample.sfreq == 256 and sample.sample_breaks[0] == 4352
+    records, _ = scan_catalog(workspace)
+    result = run_mat_workbench(output, workspace, records, (-2, -1))
+    assert result["state"] == "needs_review", result["state"]
+    for visit, details in result["visits"].items():
+        assert details["source_sha256"] == hashes[visit]
+        assert details["source_unit"] == "V" and details["channels"] == 11
+        assert details["candidate_trials"] == 20
+        expected = {"compute_psd"} if visit == "sub-01/ses-01" else (
+            set() if visit == "sub-01/ses-02" else set(MAT_FEATURES)
+        )
+        assert set(details["results"]) == expected, details
+        if not expected:
+            assert details["retained_trials"] == 0
+    return {"catalog_records": len(original), "validated_records": len(selected), **result}
+
+
+def check_wang_ingestion(public, output):
+    import h5py
+
+    source = public / WANG / "extracted"
+    original, _ = scan_catalog(source)
+    selected = [
+        row for row in original if row.subject_id == "sub-01" and row.path.name.endswith("_01_eeg.mat")
+    ]
+    assert {row.session_id for row in selected} == {"pre", "post", "follow"}
+    workspace = output / "wang-mat"
+    hashes = {}
+    for row in selected:
+        target = workspace / row.path.relative_to(source)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(row.path, target)
+        hashes[row.session_id] = sha256(row.path.read_bytes()).hexdigest()
+        with h5py.File(row.path) as raw:
+            assert np.array_equal(ingest_recording(row).data_uv[:, 0], raw["EEG/data"][0])
+    records, _ = scan_catalog(workspace)
+    result = run_mat_workbench(output, workspace, records, (-1, 0))
+    assert result["state"] == "complete", result["state"]
+    for visit, details in result["visits"].items():
+        assert details["source_sha256"] == hashes[visit.split("/")[-1]]
+        assert details["source_unit"] == "µV" and details["channels"] == 43
+        assert set(details["results"]) == set(MAT_FEATURES), details
+        assert set(details["condition_counts"]) == {"affected-hand-mi", "sixth-finger-mi"}
+    return {"catalog_records": len(original), "validated_records": len(selected), **result}
 
 
 def evaluate(public, output, endpoint=None, model="qwen3-8b"):
@@ -275,12 +408,18 @@ def evaluate(public, output, endpoint=None, model="qwen3-8b"):
 
     def check(code, name, run):
         start = perf_counter()
+        attribution = None
         try:
             status, detail = "PASS", run()
+        except RoutingMismatch as exc:
+            status, detail = "FAIL", exc.args[0]
+            attribution = "routing_error"
         except Gap as exc:
             status, detail = "GAP", str(exc)
+            attribution = "capability_gap"
         except (FileNotFoundError, ImportError) as exc:
             status, detail = "SKIP", str(exc)
+            attribution = "environment_unavailable"
         except (
             AssertionError,
             BadZipFile,
@@ -297,6 +436,7 @@ def evaluate(public, output, endpoint=None, model="qwen3-8b"):
             "name": name,
             "status": status,
             "detail": detail,
+            "attribution": attribution or ("review_required" if status == "FAIL" else None),
             "seconds": round(perf_counter() - start, 3),
         }
         cases.append(row)
@@ -321,13 +461,13 @@ def evaluate(public, output, endpoint=None, model="qwen3-8b"):
     check("wang-inventory", "核对 Wang 三阶段数据与采样率", lambda: assess_wang(public))
     if (public / HS / "sourcedata_v6.zip").is_file():
         check(
-            "hs-adapter", "HS 分试次 MAT 进入工作台", lambda: check_hs_ingestion(public)
+            "hs-adapter", "HS 分试次 MAT 完成导入、质控和指标计算", lambda: check_hs_ingestion(public, output)
         )
     if (public / WANG / "extracted").is_dir():
         check(
             "wang-adapter",
-            "Wang MATLAB v7.3 进入工作台",
-            lambda: check_wang_ingestion(public),
+            "Wang MATLAB v7.3 完成三次访视的质控和指标计算",
+            lambda: check_wang_ingestion(public, output),
         )
 
     with TemporaryDirectory() as scratch:
@@ -474,12 +614,20 @@ def evaluate_wave(client, public, output, records, recorded, check, *, model_una
                 }
             )
         result = execute_pipeline(records, "", config, output / folder)
-        assert result["state"] == "complete"
         assert {row["session_id"] for row in result["records"]} == {"pre", "post"}
+        assert result["state"] == "needs_review", result["state"]
+        evidence = result["skill_evidence"]
         for row in result["records"]:
-            if notch_first and not row["qc"]["retained_trials"]:
-                assert not row["features"] and row["skipped"], row["session_id"]
+            if row["session_id"] == "post":
+                assert row["qc"]["raw_trials"] > 0 and row["qc"]["retained_trials"] == 0
+                assert not row["features"] and set(row["skipped"]) == set(expected)
+                assert any(
+                    finding["code"] == "no_qc_windows"
+                    and result["trace"][finding["trace_index"]]["recording_id"] == row["id"]
+                    for finding in evidence["findings"]
+                ), evidence
             else:
+                assert row["qc"]["retained_trials"] > 0
                 assert set(row["features"]) == set(expected), row.get("skipped")
             assert all(
                 np.isfinite(item["value"])
@@ -497,10 +645,12 @@ def evaluate_wave(client, public, output, records, recorded, check, *, model_una
         )
         if notch_first:
             stats = result["statistics"]
-            assert stats["effective_subjects"] <= 1 and stats["p_value"] is None, stats
+            assert stats["effective_subjects"] == 0 and stats["p_value"] is None, stats
+            assert any(finding["code"] == "no_comparable_subjects" for finding in evidence["findings"])
             return {
                 "effective_subjects": stats["effective_subjects"],
                 "artifacts": folder,
+                "execution_evidence": evidence,
                 "visits": {
                     row["session_id"]: {
                         "valid_trials": row["qc"]["retained_trials"],
@@ -510,7 +660,7 @@ def evaluate_wave(client, public, output, records, recorded, check, *, model_una
                     for row in result["records"]
                 },
             }
-        return {"features": expected, "visits": 2, "artifacts": folder}
+        return {"features": expected, "visits": 2, "artifacts": folder, "execution_evidence": evidence}
 
     check(
         "multitool-report", "两次真实访视的频谱、功能连接、侧化与可追溯报告", features
@@ -528,11 +678,14 @@ def evaluate_wave(client, public, output, records, recorded, check, *, model_una
         chat.request("/selection", source="real", record_ids=[first.id])
         response = chat.send(prompt)
         plan = chat.state["draft"]
-        assert plan, {"expected": expected, "skill": response.get("skill")}
-        actual = plan["config"]["features"]
-        assert actual == [expected], {"expected": expected, "actual": actual}
+        actual = plan["config"]["features"] if plan else []
+        if actual != [expected]:
+            raise RoutingMismatch({
+                "expected": [expected], "actual": actual, "skill": response.get("skill"),
+                "plan_created": bool(plan),
+            })
         assert plan["record_ids"] == [first.id] and not chat.state["active_run"]
-        return {"feature": expected, "source": plan["routing"]}
+        return {"feature": expected, "source": plan["routing"], "skill": plan["skill_snapshot"]}
 
     tasks = (
         ("route-spectrum", "看看 C3 哪些频率成分能量最强。", "compute_psd"),
@@ -599,6 +752,7 @@ def evaluate_dates(client, output, date_root, fixtures, check):
             "visits": len(visits),
             "patients": stats["effective_subjects"],
             "p_value": stats["p_value"],
+            "execution_evidence": result["skill_evidence"],
         }
 
     check(

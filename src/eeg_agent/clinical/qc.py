@@ -8,7 +8,7 @@ import numpy as np
 from scipy import signal
 
 from .contracts import ClinicalError
-from .protocol import condition_counts, unique_samples
+from .protocol import condition_counts, sample_spans, unique_samples
 
 
 def _raw_channel_quality(x_uv):
@@ -39,6 +39,12 @@ def _line_ratio(values, sfreq, hz):
     return np.max(psd[:, center], axis=1) / np.maximum(
         np.median(psd[:, shoulders], axis=1), 1e-18
     )
+
+
+def _block_line_ratio(data, sfreq, hz, spans):
+    values = [_line_ratio(data[:, begin:end], sfreq, hz) for begin, end in spans]
+    measured = [value for value in values if value is not None]
+    return np.median(measured, axis=0) if measured else None
 
 
 def _interpolate(eeg, data, good, bad):
@@ -87,22 +93,34 @@ def preprocess(eeg, config):
     if config.bandpass and config.bandpass[1] >= nyquist:
         raise ClinicalError("带通上限必须低于 Nyquist 频率")
 
+    spans = tuple(sample_spans(0, data.shape[1], eeg.sample_breaks))
+
     def apply_filter(sos):
         try:
-            data[good] = signal.sosfiltfilt(sos, data[good], axis=1)
+            if not eeg.sample_breaks:
+                data[good] = signal.sosfiltfilt(sos, data[good], axis=1)
+                return
+            default_pad = 3 * (2 * len(sos) + 1 - min(
+                np.count_nonzero(sos[:, 2] == 0), np.count_nonzero(sos[:, 5] == 0),
+            ))
+            for begin, end in spans:
+                if end - begin > 1:
+                    data[good, begin:end] = signal.sosfiltfilt(
+                        sos, data[good, begin:end], axis=1, padlen=min(default_pad, end - begin - 1),
+                    )
         except ValueError as exc:
             raise ClinicalError("有效记录过短，无法完成零相位滤波") from exc
 
     hz = config.notch_hz or 50
     threshold = config.line_noise_ratio
-    before = _line_ratio(data[good], eeg.sfreq, hz) if good and threshold else None
+    before = _block_line_ratio(data[good], eeg.sfreq, hz, spans) if good and threshold else None
     notch_applied = bool(good and config.notch_hz and hz < nyquist)
     if notch_applied:
         apply_filter(signal.tf2sos(*signal.iirnotch(hz, 30, fs=eeg.sfreq)))
     elif config.notch_hz and hz >= nyquist:
         notices.append("工频频率达到或超过 Nyquist，已跳过陷波。")
     after = (
-        _line_ratio(data[good], eeg.sfreq, hz)
+        _block_line_ratio(data[good], eeg.sfreq, hz, spans)
         if before is not None and notch_applied
         else None
     )
@@ -187,6 +205,7 @@ def preprocess(eeg, config):
         "retained_channels": len(keep),
         "interpolated_channels": len(restored),
         "raw_duration_s": eeg.duration,
+        **({"source_blocks": len(spans)} if eeg.sample_breaks else {}),
         "channel_actions": channel_rows,
         "line_noise": {
             "frequency_hz": hz,

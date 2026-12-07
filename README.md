@@ -12,7 +12,7 @@ npm run build
 python -m eeg_agent.web
 ```
 
-打开「患者清单」可绑定 EEG 文件夹，也可选择内置的「合成演示」体验流程。支持 BDF、EDF 和 BrainVision。分析结果写入工作区的 `EEGAGENT` 目录，源记录按只读方式打开。
+打开「患者清单」可绑定 EEG 文件夹，也可选择内置的「合成演示」体验流程。支持 BDF、EDF、BrainVision，以及 HS Stroke 分试次 MAT 和 Wang EEGLAB v7.3 MAT。HS 支持直接索引来源 ZIP 中的单份记录。分析结果写入工作区的 `EEGAGENT` 目录，源记录按只读方式打开。
 
 ## 功能
 

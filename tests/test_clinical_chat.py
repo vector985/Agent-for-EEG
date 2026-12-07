@@ -74,6 +74,43 @@ class DialogueTests(unittest.TestCase):
             self.assertEqual(reply.status_code, 200)
             return run, reply.get_json()
 
+    def test_skill_release_is_checked_before_execution_and_recorded_on_result(self):
+        self.select("demo", "D01")
+        self.post("/messages", text="分析 D01 治疗前 C3 的频段功率")
+        draft = self.state["draft"]
+        release = draft["skill_snapshot"]
+        registry = self.client.get(self.api + "/skills").get_json()["skills"]
+        self.assertEqual(release["digest"], next(
+            row["digest"] for row in registry if row["id"] == "exploration"
+        ))
+        self.assertEqual(draft["skill_evidence"]["outcome"], "ready")
+        with patch("eeg_agent.clinical.conversations.skill_snapshot", return_value={
+            **release, "version": "99.0.0",
+        }):
+            self.post("/execute", code=409, plan_id=draft["id"])
+        self.assertIsNone(self.state["active_run"])
+        _, result = self.complete()
+        self.assertEqual(result["config"]["skill_snapshot"], release)
+        self.assertEqual(result["skill_evidence"]["skill"], release)
+        self.assertTrue(result["skill_evidence"]["completed_tools"]["compute_psd"])
+
+    def test_invalid_tool_output_is_attributed_to_execution(self):
+        self.select("demo", "D01")
+        self.post("/messages", text="分析 D01 治疗前 C3 的频段功率")
+        with patch.dict("eeg_agent.clinical.pipeline.FEATURE_TOOLS", {
+            "compute_psd": lambda *args: {"rows": [{"value": float("nan"), "unit": "ratio"}]},
+        }):
+            _, result = self.complete()
+        self.assertEqual(result["state"], "needs_review")
+        finding, = result["skill_evidence"]["findings"]
+        self.assertEqual(finding["code"], "invalid_tool_output")
+        self.assertEqual(result["trace"][finding["trace_index"]]["status"], "invalid")
+
+    def test_catalog_date_query_rejects_invalid_or_backwards_ranges(self):
+        prefix = self.api + "/catalog?source=demo"
+        for query in ("&date_from=2026-02-30", "&date_from=2026-12-31&date_to=2026-01-01"):
+            self.assertEqual(self.client.get(prefix + query).status_code, 400)
+
     def test_patient_followup_requires_scope_and_reviews_each_item(self):
         self.post("/selection", source="demo", record_ids=[])
         self.post("/messages", text="回顾当前患者的康复随访。")

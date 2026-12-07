@@ -30,10 +30,10 @@ PAIR_REQUEST = re.compile(
     re.IGNORECASE,
 )
 TERMS = {
-    "compute_psd": r"频段|功率|功率谱|频谱|\bpsd\b",
-    "compute_erp": r"(?<![A-Za-z])erp(?![A-Za-z])|事件相关电位|波幅|潜伏期",
-    "compute_timefreq_erd_ers": r"(?<![A-Za-z])er[ds](?![A-Za-z])|时频|去同步|事件相关同步|同步化",
-    "compute_connectivity": r"连接|相干|相位锁定|加权相位滞后|\bcoherence\b|\bplv\b|\bwpli\b",
+    "compute_psd": r"频段|功率|功率谱|频谱|\bpsd\b|频率成分.{0,12}(?:能量|最强)|能量.{0,12}频率成分",
+    "compute_erp": r"(?<![A-Za-z])erp(?![A-Za-z])|事件相关电位|波幅|潜伏期|平均诱发(?:波|电位)|诱发(?:波形|电位).{0,12}平均",
+    "compute_timefreq_erd_ers": r"(?<![A-Za-z])er[ds](?![A-Za-z])|时频|去同步|事件相关同步|同步化|(?:运动|想象|动作|任务).{0,14}(?:节律|频带).{0,16}(?:任务开始前|基线|基准).{0,10}(?:减弱|抑制|弱多少|下降)",
+    "compute_connectivity": r"连接|相干|相位锁定|加权相位滞后|相位关系.{0,10}(?:稳|一致|同步)|\bcoherence\b|\bplv\b|\bwpli\b",
     "compute_lateralization": r"侧化|不对称|\bbsi\b|\bli\b",
 }
 BAND_NAMES = {

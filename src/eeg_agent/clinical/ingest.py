@@ -1,4 +1,4 @@
-"""EDF, BDF and BrainVision adapters for the canonical recording catalog."""
+"""EEG format adapters and canonical recording catalog."""
 
 import csv
 import json
@@ -10,6 +10,7 @@ from datetime import date
 from hashlib import sha256
 from os import walk
 from pathlib import Path
+from zipfile import BadZipFile
 
 import mne
 import numpy as np
@@ -17,6 +18,7 @@ import pyedflib
 
 from ..engine import digest
 from .contracts import ClinicalError, IngestConfig
+from .mat_eeg import HS_REFERENCE, hs_members, mat_identity, read_mat
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,7 @@ class CatalogRecord:
     patient_name: str | None = None
     acq_date: str | None = None
     visit_role: str | None = None
+    archive_member: str | None = None
 
     def public(self):
         result = asdict(self)
@@ -54,7 +57,9 @@ class CatalogRecord:
         result.pop("workspace_root")
         result.pop("patient_name")
         result.pop("acq_date")
-        result["format"] = self.path.suffix[1:].upper()
+        if self.archive_member is None:
+            result.pop("archive_member")
+        result["format"] = "MAT" if self.archive_member else self.path.suffix[1:].upper()
         return result
 
 
@@ -72,6 +77,8 @@ class CanonicalEEG:
     sampling_policy: str = "native grid"
     source_sha256: str | None = None
     event_sha256: str | None = None
+    sample_breaks: tuple[int, ...] = ()
+    source_unit: str | None = None
 
     @property
     def duration(self):
@@ -93,6 +100,8 @@ def _public_metadata(item):
         "duration_s": item.duration,
         "montage": item.montage,
         "sampling_policy": item.sampling_policy,
+        **({"source_unit": item.source_unit} if item.source_unit else {}),
+        **({"boundary_samples": list(item.sample_breaks)} if item.sample_breaks else {}),
     }
 
 
@@ -209,7 +218,7 @@ def _verify_mapping(root, path):
         result = {}
         for row in rows:
             filename = _safe_path(root, row["path"])
-            if filename in result or filename.suffix.lower() not in READERS:
+            if filename in result or not (filename.suffix.lower() in READERS or mat_identity(filename.name)):
                 raise ValueError("duplicate or unsupported recording")
             subject = _text(row.get("subject_id"))
             if subject and not _subject(subject):
@@ -316,7 +325,9 @@ def _signal_paths(root):
         ]
         for name in files:
             path = folder / name
-            if path.suffix.lower() in READERS:
+            if path.suffix.lower() in READERS or (
+                path.suffix.lower() == ".mat" and mat_identity(path.name)
+            ) or re.fullmatch(r"sourcedata(?:_v\d+)?\.zip", path.name, re.IGNORECASE):
                 yield path
 
 
@@ -353,15 +364,29 @@ def scan_catalog(root):
                     participants[subject] = group
     records = []
     visited = set()
-    for path in sorted(_signal_paths(root)):
-        target = path.resolve()
-        if target in visited or not target.is_relative_to(root) or not target.is_file():
-            continue
-        visited.add(target)
-        rel = target.relative_to(root)
-        if MANAGED_DIRECTORY.casefold() in (part.casefold() for part in rel.parts):
-            continue
-        text = "/".join(rel.parts)
+    def entries():
+        for path in sorted(_signal_paths(root)):
+            target = path.resolve()
+            if target in visited or not target.is_relative_to(root) or not target.is_file():
+                continue
+            rel = target.relative_to(root)
+            if MANAGED_DIRECTORY.casefold() in (part.casefold() for part in rel.parts):
+                continue
+            visited.add(target)
+            if target.suffix.lower() == ".zip":
+                try:
+                    members = hs_members(target)
+                except (BadZipFile, OSError):
+                    notices.append("无法打开候选 HS 原始 ZIP 归档。")
+                    continue
+                for member in sorted(members):
+                    yield target, rel / member, member
+            else:
+                yield target, rel, None
+
+    for target, rel, member in entries():
+        layout = mat_identity(rel.name)
+        text = rel.as_posix()
         bids_sub = re.search(r"(?:^|[/_])(sub-[A-Za-z0-9-]+)(?:[/_.]|$)", text)
         bids_session = re.search(r"(?:^|[/_])(ses-[A-Za-z0-9-]+)(?:[/_.]|$)", text)
         bids_task = re.search(r"(?:^|[/_])task-([A-Za-z0-9-]+)(?:[/_.]|$)", text)
@@ -373,7 +398,9 @@ def scan_catalog(root):
             session = "pre" if named[2].casefold() == "before" else "post"
             if not subject:
                 subject = "S" + named[1]
-        mapping = mappings.get(target, {})
+        if layout:
+            _, subject, session, event_roles = layout
+        mapping = mappings.get(target, {}) if member is None else {}
         final_subject = mapping.get("subject_id") or subject
         registered_name = participant_names.get(final_subject) if final_subject not in conflicting_names else None
         record = CatalogRecord(
@@ -381,17 +408,20 @@ def scan_catalog(root):
             target,
             subject,
             session,
-            condition=bids_task[1] if bids_task else None,
+            condition="motorimagery" if layout else bids_task[1] if bids_task else None,
             group=participants.get(final_subject),
-            source="BIDS"
+            source=layout[0] if layout else "BIDS"
             if bids_sub
             else "patient-folder"
             if folder_subject
             else "filename:before/after"
             if named
             else "unmapped",
-            events_path=_sidecar(path, root),
-            reference=_reference_metadata(path, root) if bids_sub else None,
+            events_path=_sidecar(target, root) if member is None else None,
+            reference=HS_REFERENCE if layout and layout[0] == "hs_stroke"
+            else _reference_metadata(target, root) if bids_sub and member is None else None,
+            event_roles=event_roles if layout else None,
+            archive_member=member,
             workspace_root=root,
             patient_name=registered_name or folder_name,
             acq_date=acquired,
@@ -534,16 +564,65 @@ class RecordingMetadata:
     montage: str | None
     sampling_policy: str
     signal_unit: str = "µV"
+    sample_breaks: tuple[int, ...] = ()
+    source_unit: str | None = None
 
     def metadata(self):
         return _public_metadata(self)
+
+
+def _read_mat_recording(record, config, *, preload, hash_sources=False, expected_version=None):
+    config = config or IngestConfig()
+    try:
+        files = recording_files(record)
+        before = _file_versions(files)
+        if expected_version is not None and expected_version != _version_snapshot(record, before):
+            raise ClinicalError("计划确认后源文件已变化，请刷新目录并重新生成计划。")
+        mat = read_mat(record.path, record.archive_member, preload=preload, hash_sources=hash_sources)
+        duration = mat.n_samples / mat.sfreq
+        events = [EEGEvent(*event) for event in mat.events]
+        if record.events_path:
+            events.extend(_read_sidecar(record.events_path, mat.sfreq, duration))
+        source_hash = event_hash = None
+        if hash_sources:
+            source_hash = mat.member_sha256 or digest(record.path)
+            event_hash = digest(record.events_path) if record.events_path else None
+        if before != _file_versions(files):
+            raise ClinicalError("读取时源记录或事件文件发生变更，请刷新目录后重试")
+    except ClinicalError:
+        raise
+    except (BadZipFile, OSError, KeyError, AttributeError, IndexError, ValueError, TypeError, RuntimeError) as exc:
+        raise ClinicalError("无法读取 MAT 记录，请核对数据结构、事件和源文件。") from exc
+    names = tuple(_channel_name(name) for name in mat.channels)
+    if not all(names) or len(names) != len(set(names)):
+        raise ClinicalError("MAT 导联名称为空或标准化后重复。")
+    fields = dict(
+        record=record, sfreq=mat.sfreq, channels=names, channel_types=mat.channel_types,
+        reference=config.reference or record.reference or mat.reference or "未标注（源记录）",
+        events=_canonical_events(events, mat.sfreq, duration), montage=config.montage,
+        sample_breaks=mat.sample_breaks, source_unit=mat.source_unit,
+        sampling_policy=mat.sampling_policy,
+    )
+    if preload:
+        return CanonicalEEG(data_uv=mat.data_uv, source_sha256=source_hash, event_sha256=event_hash, **fields)
+    return RecordingMetadata(duration=duration, **fields)
+
+
+def _canonical_events(events, sfreq, duration):
+    unique = {}
+    for event in events:
+        if 0 <= event.onset_s < duration:
+            key = (round(event.onset_s * sfreq), event.label)
+            if key not in unique or event.source == "sidecar":
+                unique[key] = event
+    return tuple(sorted(unique.values(), key=lambda event: event.onset_s))
 
 
 def _read_recording(record, config, *, preload, hash_sources, expected_version=None):
     config = config or IngestConfig()
     path = record.path
     if path.suffix.lower() not in READERS:
-        raise ClinicalError("当前接入工具支持 BDF、EDF 和 BrainVision")
+        raise ClinicalError("当前接入工具支持 BDF、EDF、BrainVision、HS Stroke 和 Wang EEG MAT")
     try:
         files = recording_files(record)
         before = _file_versions(files)
@@ -616,12 +695,6 @@ def _read_recording(record, config, *, preload, hash_sources, expected_version=N
         raise ClinicalError("读取时源记录或事件文件发生变更，请刷新目录后重试") from exc
     if before != after:
         raise ClinicalError("读取时源记录或事件文件发生变更，请刷新目录后重试")
-    unique = {}
-    for event in events:
-        if 0 <= event.onset_s < duration:
-            key = (round(event.onset_s * sfreq), event.label)
-            if key not in unique or event.source == "sidecar":
-                unique[key] = event
     signal_hashes = hashes[:-1] if record.events_path else hashes
     fields = {
         "record": record,
@@ -629,7 +702,7 @@ def _read_recording(record, config, *, preload, hash_sources, expected_version=N
         "channels": tuple(names[i] for i in picks),
         "channel_types": tuple(types[i] for i in picks),
         "reference": config.reference or record.reference or "未标注（源记录）",
-        "events": tuple(sorted(unique.values(), key=lambda event: event.onset_s)),
+        "events": _canonical_events(events, sfreq, duration),
         "montage": config.montage,
         "sampling_policy": "MNE aligned mixed rates"
         if len(set(rates)) > 1
@@ -647,6 +720,8 @@ def _read_recording(record, config, *, preload, hash_sources, expected_version=N
 
 
 def ingest_metadata(record, config=None):
+    if record.archive_member or record.path.suffix.lower() == ".mat":
+        return _read_mat_recording(record, config, preload=False)
     raw, _, fields = _read_recording(record, config, preload=False, hash_sources=False)
     return RecordingMetadata(
         record,
@@ -662,6 +737,10 @@ def ingest_metadata(record, config=None):
 
 
 def ingest_recording(record, config=None, *, hash_sources=False, expected_version=None):
+    if record.archive_member or record.path.suffix.lower() == ".mat":
+        return _read_mat_recording(
+            record, config, preload=True, hash_sources=hash_sources, expected_version=expected_version,
+        )
     raw, picks, fields = _read_recording(
         record, config, preload=True, hash_sources=hash_sources, expected_version=expected_version
     )

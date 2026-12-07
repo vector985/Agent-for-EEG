@@ -3,6 +3,7 @@
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from pathlib import Path
 from threading import Event, Lock
 from time import perf_counter, sleep
@@ -20,7 +21,8 @@ from .ingest import catalog_summary, ingest_metadata, scan_catalog
 from .model_planner import ChatPlanner, Preference, register_model_settings
 from .patients import patient_catalog
 from .pipeline import RunCancelled, execute_pipeline
-from .skills import SKILLS
+from .skill_evidence import run_evidence
+from .skills import SKILLS, skill_snapshot
 from .waveform import read_waveforms
 from .word_report import WORD_MIME, render_word_report, word_filename
 from .workflow import review_summary
@@ -134,8 +136,15 @@ def create_blueprint(
     def input_error(error):
         return jsonify(error=str(error)), 400
 
-    def catalog_view(source, refresh=False, *, include_patients=False):
+    def catalog_view(source, refresh=False, *, include_patients=False, period=(None, None)):
         records, notes = catalog(source, refresh)
+        start, end = period
+        if start or end:
+            records = [
+                row for row in records
+                if row.acq_date and (not start or row.acq_date >= start)
+                and (not end or row.acq_date <= end)
+            ]
         return jsonify(
             records=[{**record.public(), "acq_date": record.acq_date} for record in records],
             summary=catalog_summary(records),
@@ -145,8 +154,16 @@ def create_blueprint(
 
     @api.get("/catalog")
     def get_catalog():
+        try:
+            period = tuple(request.args.get(key) for key in ("date_from", "date_to"))
+            if any(day is not None and day != date.fromisoformat(day).isoformat() for day in period):
+                raise ValueError("noncanonical date")
+        except ValueError:
+            raise ClinicalError("采集日期须使用有效的 YYYY-MM-DD。") from None
+        if all(period) and period[0] > period[1]:
+            raise ClinicalError("采集日期范围的起点需早于或等于终点。")
         return catalog_view(
-            request.args.get("source", "real"), request.args.get("refresh") == "1"
+            request.args.get("source", "real"), request.args.get("refresh") == "1", period=period,
         )
 
     @api.get("/recordings/<identifier>")
@@ -159,7 +176,7 @@ def create_blueprint(
 
     @api.get("/skills")
     def skills():
-        return jsonify(skills=[{"id": key, **entry} for key, entry in SKILLS.items()])
+        return jsonify(skills=[{**entry, **skill_snapshot(key)} for key, entry in SKILLS.items()])
 
     @api.get("/contracts")
     def contracts():
@@ -205,6 +222,7 @@ def create_blueprint(
                 timing_ms=outcome["timing_ms"],
                 trace=trace,
                 workflow=outcome["workflow"],
+                skill_evidence=outcome["skill_evidence"],
             )
         except RunCancelled:
             persist(run_id, state="cancelled", queue_ms=queue_ms, trace=trace,
@@ -217,6 +235,9 @@ def create_blueprint(
                 trace=trace,
                 workflow=review_summary(steps, trace, final=True) if steps else [],
                 error="分析未完成，请检查配置或本地服务日志。",
+                skill_evidence=run_evidence(
+                    "failed", trace, (approved or {}).get("skill_snapshot") or skill_snapshot("exploration")
+                ),
             )
             current_app.logger.exception("Local analysis failed")
         finally:

@@ -40,7 +40,8 @@ from .planning import (
     suggested_comparison,
     validate_plan,
 )
-from .skills import knowledge_reply, perception_request, recording_facts, utility_reply
+from .skill_evidence import plan_evidence
+from .skills import knowledge_reply, perception_request, recording_facts, skill_snapshot, utility_reply
 from .report_profiles import TITLES, report_candidates
 from .word_report import WORD_MIME, render_word_report, word_filename
 from .workflow import task_policy, workflow_steps
@@ -124,6 +125,10 @@ def _within_patients(records, patient_ids):
 
 def _message(state, kind, text="", **detail):
     now = utc_now()
+    if "skill_snapshot" not in detail:
+        snapshot = skill_snapshot(detail.get("skill"))
+        if snapshot:
+            detail["skill_snapshot"] = snapshot
     state["messages"].append(
         {"id": uuid4().hex, "kind": kind, "text": text, "time": now, **detail}
     )
@@ -372,6 +377,7 @@ def register_conversations(
                             if run.get("task_mode") == "planned"
                             else [],
                             run_stages=list(dict.fromkeys(item["stage"] for item in status.get("trace", []))),
+                            skill_evidence=data.get("skill_evidence"),
                             run_id=run["id"],
                             plan_id=run["plan_id"],
                         )
@@ -383,6 +389,7 @@ def register_conversations(
                             "status",
                             status.get("error")
                             or "分析未生成结果。当前计划可再次运行。",
+                            skill_evidence=status.get("skill_evidence"),
                         )
                     save(state)
             return view(state)
@@ -600,7 +607,7 @@ def register_conversations(
                     return finish()
                 if re.fullmatch(r"(?:请\s*)?(?:你|您)?(?:有(?:哪[些类]|什么)功能|能做(?:什么|哪些事)|可以做(?:什么|哪些事)|(?:能|可以)(?:进行|使用|调用|支持)?(?:哪些|什么)工具(?:调用)?|(?:列举|列出|查看|展示)(?:一下)?(?:全面的|所有|全部|可用的|你支持的)?工具(?:清单)?|工具清单)[？?。！!\s]*", text):
                     labels = {
-                        "ingest_recording": "读取并标准化 BDF、EDF、BrainVision",
+                        "ingest_recording": "读取并标准化 BDF、EDF、BrainVision、HS Stroke 与 Wang EEG MAT",
                         "preprocess": "滤波、重参考与坏道处理",
                         "epoch_recording": "按事件、连续滑窗或静息协议切段",
                         "audit_epochs": "审计有效片段及剔除原因",
@@ -970,6 +977,8 @@ def register_conversations(
                         if len({row.subject_id for row in records}) > 1
                         else "analysis",
                     )
+                    plan["skill_snapshot"] = skill_snapshot(plan["skill"])
+                    plan["skill_evidence"] = plan_evidence(plan["skill_snapshot"], plan["blockers"])
                     plan["task"] = task_policy(
                         plan,
                         explicit_tool=bool(tools) and plan["routing"] != "provider_model_with_schema",
@@ -1038,6 +1047,9 @@ def register_conversations(
             raise Conflict("此计划所属的工作区已变化，请重新规划。")
         all_records, _ = catalog(source, refresh=source != "demo")
         records = scope(_within_patients(all_records, state.get("patient_ids", [])), plan["record_ids"], "")
+        snapshot = skill_snapshot(plan.get("skill", "exploration"))
+        if plan.get("skill_snapshot") and plan["skill_snapshot"] != snapshot:
+            raise Conflict("该计划使用的分析技能版本已变化，请重新生成计划。")
         config = validate_plan(plan, records)
         provenance = {
             "id": state["id"],
@@ -1046,6 +1058,7 @@ def register_conversations(
             "notes": plan["notes"],
             "routing": plan["routing"],
             "skill": plan.get("skill", "exploration"),
+            "skill_snapshot": snapshot,
             "approval": "direct" if automatic else "confirmed",
             "task_mode": plan.get("task", {}).get("mode", "planned"),
             "purpose": plan.get("purpose", "analysis"),

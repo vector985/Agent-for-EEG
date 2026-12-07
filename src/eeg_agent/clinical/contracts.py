@@ -243,7 +243,7 @@ TOOL_CONTRACTS = {
     "ingest_recording": Contract(
         IngestConfig,
         (
-            "readable BDF, EDF or BrainVision",
+            "readable BDF, EDF, BrainVision, HS Stroke MAT or Wang EEG MAT",
             "catalog recording ID",
             "known electrical unit",
         ),

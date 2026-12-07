@@ -7,7 +7,7 @@ name = "agent4eeg"
 version = "0.1.0"
 description = "Reproducible EEG analysis and agent orchestration"
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.26", "scipy>=1.13", "mne>=1.8", "pydantic>=2.8", "matplotlib>=3.8", "pyEDFlib>=0.1.39", "filelock>=3.13", "python-dotenv>=1.0", "python-docx>=1.1,<2"]
+dependencies = ["numpy>=1.26", "scipy>=1.13", "h5py>=3.11", "mne>=1.8", "pydantic>=2.8", "matplotlib>=3.8", "pyEDFlib>=0.1.39", "filelock>=3.13", "python-dotenv>=1.0", "python-docx>=1.1,<2"]
 
 [project.optional-dependencies]
 web = ["flask>=3.1", "openpyxl>=3.1"]
